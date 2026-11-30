@@ -2,6 +2,7 @@
 {% block title %}Итоговая оценка — {{ assignment.title }}{% endblock %}
 {% block content %}
   <h1>Итоговая оценка</h1>
+  <p><a href="{% url 'defenses:work' work.public_code %}">Мини-защита автора</a></p>
   <p>
     <a href="{% url 'reviews:grades' assignment.pk %}">Все работы задания</a>
   </p>
