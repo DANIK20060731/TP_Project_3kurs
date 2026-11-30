@@ -5,7 +5,7 @@ from django.core.management import call_command
 
 from apps.courses.models import Course, Enrollment, Group
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("demo_storage")]
 
 
 def test_seed_demo_creates_course_with_groups_and_students():

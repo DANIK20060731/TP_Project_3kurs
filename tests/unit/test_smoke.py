@@ -18,7 +18,7 @@ def test_healthz_reports_ok(client):
     assert response.json() == {"status": "ok"}
 
 
-def test_seed_demo_is_idempotent(django_user_model):
+def test_seed_demo_is_idempotent(django_user_model, demo_storage):
     call_command("seed_demo")
     call_command("seed_demo")
     assert django_user_model.objects.filter(username__startswith="student").count() == 30
