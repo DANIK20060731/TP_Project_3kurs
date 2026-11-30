@@ -25,3 +25,9 @@ def demo_password() -> str:
     from apps.core.management.commands.seed_demo import DEMO_PASSWORD
 
     return DEMO_PASSWORD
+
+
+@pytest.fixture
+def demo_storage(settings, tmp_path):
+    settings.SUBMISSION_ROOT = tmp_path / "demo-submissions"
+    return settings.SUBMISSION_ROOT
