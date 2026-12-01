@@ -11,7 +11,9 @@ from tests.integration.test_allocation_run import assignment_for_allocation
 pytestmark = [pytest.mark.e2e, pytest.mark.django_db(transaction=True)]
 
 
-def test_student_autosaves_submits_and_edits_review(page, live_server, settings, tmp_path):
+def test_student_autosaves_submits_and_edits_review(
+    page, live_server, settings, tmp_path, report_screenshot
+):
     assignment, _, _ = assignment_for_allocation((1, 1, 1))
     run = run_allocation(assignment.course.owner, assignment.pk)
     row = ReviewAssignment.objects.select_related("submission", "reviewer").filter(run=run).first()
@@ -65,3 +67,4 @@ def test_student_autosaves_submits_and_edits_review(page, live_server, settings,
     expect(comment).to_have_value("Правка отправленной рецензии")
     review.refresh_from_db()
     assert review.submitted_at == submitted_at
+    report_screenshot(page, "03-review")
