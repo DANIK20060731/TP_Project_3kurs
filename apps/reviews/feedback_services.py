@@ -9,6 +9,7 @@ from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import QuerySet
 from django.utils.crypto import salted_hmac
 
 from apps.accounts.models import User
@@ -89,16 +90,20 @@ def summarize_review(
     return AnonymousReview(comment, tuple(criteria), percent)
 
 
+def active_submitted_reviews(submission: Submission) -> QuerySet[Review]:
+    return Review.objects.filter(
+        assignment__submission=submission,
+        assignment__run__assignment_id=submission.assignment_id,
+        submitted_at__isnull=False,
+        invalidated_at__isnull=True,
+    )
+
+
 def feedback_data(submission: Submission) -> FeedbackData:
     """Собрать обезличенные данные для работы, уже проверенной на доступ."""
 
     rows = list(
-        Review.objects.filter(
-            assignment__submission=submission,
-            assignment__run__assignment_id=submission.assignment_id,
-            submitted_at__isnull=False,
-            invalidated_at__isnull=True,
-        )
+        active_submitted_reviews(submission)
         .order_by("pk")
         .values_list(
             "public_code", "comment", "scores__criterion_id", "scores__level_id", "scores__comment"
