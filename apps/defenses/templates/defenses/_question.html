@@ -1,0 +1,3 @@
+<p>{{ question.text|linebreaksbr }}</p>
+<p>{{ question.get_origin_display }} · {{ question.updated_by.username|default:"—" }}</p>
+{% if question.source %}<p>Источник: {{ question.source }}</p>{% endif %}

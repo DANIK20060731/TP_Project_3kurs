@@ -27,6 +27,7 @@ INSTALLED_APPS = [
     "apps.submissions",
     "apps.reviews",
     "apps.analytics",
+    "apps.defenses",
 ]
 
 MIDDLEWARE = [
