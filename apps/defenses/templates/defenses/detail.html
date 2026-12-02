@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Мини-защита автора{% endblock %}
+{% block content %}
+  <p><a href="{% url 'defenses:work' defense.submission.public_code %}">Работа и рецензии</a></p>
+  <h1>Мини-защита автора</h1>
+  <p>{{ defense.student.username }} · {{ defense.get_status_display }}</p>
+  <p>Создал: {{ defense.created_by.username|default:"—" }} · {{ defense.created_at }}</p>
+  {% if defense.started_at %}<p>Начал: {{ defense.started_by.username|default:"—" }} · {{ defense.started_at }}</p>{% endif %}
+  {% if defense.completed_at %}<p>Завершил: {{ defense.completed_by.username|default:"—" }} · {{ defense.completed_at }}</p>{% endif %}
+  {% if error %}<p class="alert alert-error" role="alert">{{ error }}</p>{% endif %}
+  {% url 'defenses:change' defense.submission.public_code defense.pk as change_url %}
+  {% if defense.status == "preparation" %}
+    {% for question, form in rows %}
+      <form method="post" action="{{ change_url }}" class="card">
+        {% include "defenses/_revision.html" %}
+        <input type="hidden" name="question" value="{{ question.pk|stringformat:'d' }}">
+        <h2>Вопрос {{ forloop.counter }}</h2>
+        <p>{{ question.get_origin_display }} · {{ question.updated_by.username|default:"—" }}</p>
+        {% include "_form_fields.html" %}
+        <button type="submit" name="action" value="edit" class="btn-secondary">Сохранить вопрос</button>
+        <button type="submit" name="action" value="delete" class="btn-secondary" formnovalidate>Удалить вопрос</button>
+      </form>
+    {% endfor %}
+    <form method="post" action="{{ change_url }}" class="form-narrow">
+      {% include "defenses/_revision.html" %}
+      <h2>Новый вопрос</h2>
+      {% include "_form_fields.html" with form=add_form %}
+      <button type="submit" name="action" value="add" class="btn-primary">Добавить вопрос</button>
+    </form>
+    {% if rows %}
+      <form method="post" action="{{ change_url }}">
+        {% include "defenses/_revision.html" %}
+        <button type="submit" name="action" value="start" class="btn-primary">Начать защиту</button>
+      </form>
+    {% endif %}
+  {% elif defense.status == "in_progress" %}
+    <form method="post" action="{{ change_url }}">
+      {% include "defenses/_revision.html" %}
+      {% for question, form in rows %}
+        <fieldset class="card">
+          <legend>Вопрос {{ forloop.counter }}</legend>
+          {% include "defenses/_question.html" %}
+          {% include "_form_fields.html" %}
+        </fieldset>
+      {% endfor %}
+      <button type="submit" name="action" value="record" class="btn-secondary">Сохранить результаты</button>
+      <button type="submit" name="action" value="finish" class="btn-primary">Завершить защиту</button>
+    </form>
+  {% else %}
+    {% for question, form in rows %}
+      <article class="card">
+        <h2>Вопрос {{ forloop.counter }}</h2>
+        {% include "defenses/_question.html" %}
+        {% if question.asked %}
+          <p>{{ question.get_result_display }}</p>
+          {% if question.comment %}<p>{{ question.comment }}</p>{% endif %}
+          <p>Результат записал: {{ question.recorded_by.username|default:"—" }}</p>
+        {% else %}
+          <p>Вопрос не задан</p>
+        {% endif %}
+      </article>
+    {% endfor %}
+  {% endif %}
+{% endblock %}
