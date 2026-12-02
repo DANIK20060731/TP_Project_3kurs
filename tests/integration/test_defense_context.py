@@ -1,7 +1,9 @@
 """T-021: private extraction, source isolation and external text policy."""
 
 import json
+from datetime import timedelta
 from io import BytesIO
+from types import SimpleNamespace
 from zipfile import ZipFile
 
 import pytest
@@ -9,6 +11,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.core.files.base import ContentFile
 from django.http import Http404
 from django.utils import timezone
+from freezegun import freeze_time
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
@@ -28,6 +31,12 @@ from tests.integration.test_author_feedback import feedback_case as feedback_cas
 @pytest.fixture(autouse=True)
 def private_storage(settings, tmp_path):
     settings.SUBMISSION_ROOT = tmp_path
+
+
+@pytest.fixture
+def closed_feedback_case(feedback_case):
+    with freeze_time(feedback_case[0].review_deadline):
+        yield feedback_case
 
 
 def save(name, value):
@@ -141,8 +150,8 @@ def test_distinguish_extraction_failures(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_snapshot_freezes_sources_and_checks_ownership(feedback_case):
-    assignment, works, teams, reviews = feedback_case
+def test_snapshot_freezes_sources_and_checks_ownership(closed_feedback_case):
+    assignment, works, teams, reviews = closed_feedback_case
     owner = assignment.course.owner
     work, other = works[:2]
     work.file_key = save("selected.txt", b"Selected work")
@@ -197,8 +206,10 @@ def test_snapshot_freezes_sources_and_checks_ownership(feedback_case):
 
 
 @pytest.mark.django_db
-def test_external_packet_applies_policy_to_all_text_and_excludes_internal_metadata(feedback_case):
-    assignment, works, _, reviews = feedback_case
+def test_external_packet_applies_policy_to_all_text_and_excludes_internal_metadata(
+    closed_feedback_case,
+):
+    assignment, works, _, reviews = closed_feedback_case
     owner = assignment.course.owner
     work = works[0]
     work.file_key = save("external.txt", b"Private title page\nTechnical text")
@@ -235,3 +246,88 @@ def test_external_packet_applies_policy_to_all_text_and_excludes_internal_metada
         prepared.snapshot.extraction.content_id,
     ):
         assert private not in packet
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        b"not-json",
+        b'["ready", [[1, 1]]]',
+        b'["ready", [[1, 1, 42]]]',
+        b'["no_text", [[1, 1, "x"]]]',
+    ],
+)
+def test_bad_parser_output_is_unavailable(monkeypatch, stdout):
+    key = save("work.txt", b"Text")
+    monkeypatch.setattr(
+        extraction.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=stdout)
+    )
+    result = extract_submission(key)
+    assert result.status == ExtractionStatus.UNAVAILABLE
+    assert not result.fragments
+
+
+@pytest.mark.django_db
+def test_owner_cannot_read_context_before_review_deadline(feedback_case):
+    assignment, works, _, _ = feedback_case
+    owner = assignment.course.owner
+    code = works[0].public_code
+    with freeze_time(assignment.review_deadline - timedelta(microseconds=1)):
+        with pytest.raises(Http404):
+            build_context(owner, code)
+        with pytest.raises(Http404):
+            prepare_external_context(owner, code, policy=lambda sources: {})
+
+
+@pytest.mark.django_db
+def test_reviewed_text_is_an_allowlist_bound_to_the_exact_snapshot(closed_feedback_case):
+    from apps.defense_context.services import prepare_reviewed_context
+
+    assignment, works, _, reviews = closed_feedback_case
+    owner = assignment.course.owner
+    work, other = works[:2]
+    work.file_key = save("selected.txt", "Иван Иванов\nАлгоритм использует очередь.".encode())
+    work.save(update_fields=["file_key"])
+    snapshot = build_context(owner, work.public_code)
+    reviewed_text = {"txt-2-2": "Алгоритм использует очередь."}
+
+    result = prepare_reviewed_context(
+        owner, work.public_code, reviewed=snapshot, approved_text=reviewed_text
+    )
+    packet = json.dumps(result.payload, ensure_ascii=False)
+    assert reviewed_text["txt-2-2"] in packet
+    assert "Иван Иванов" not in packet
+    assert "Опубликованный комментарий" not in packet
+    with pytest.raises(ExternalContextError):
+        prepare_reviewed_context(
+            owner, other.public_code, reviewed=snapshot, approved_text=reviewed_text
+        )
+    with pytest.raises(ExternalContextError):
+        prepare_reviewed_context(
+            owner,
+            work.public_code,
+            reviewed=snapshot,
+            approved_text={"unknown": "x", **reviewed_text},
+        )
+    with pytest.raises(ExternalContextError):
+        prepare_reviewed_context(
+            owner,
+            work.public_code,
+            reviewed=snapshot,
+            approved_text={"assignment-title": "Задание"},
+        )
+
+    reviews[0].version += 1
+    reviews[0].save(update_fields=["version"])
+    with pytest.raises(ExternalContextError, match="changed"):
+        prepare_reviewed_context(
+            owner, work.public_code, reviewed=snapshot, approved_text=reviewed_text
+        )
+
+    new_snapshot = build_context(owner, work.public_code)
+    with submission_storage().open(work.file_key, "wb") as source:
+        source.write("Алгоритм изменился.".encode())
+    with pytest.raises(ExternalContextError, match="changed"):
+        prepare_reviewed_context(
+            owner, work.public_code, reviewed=new_snapshot, approved_text=reviewed_text
+        )
