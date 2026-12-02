@@ -9,10 +9,10 @@ from uuid import UUID
 
 from django.contrib.auth.models import AnonymousUser
 from django.http import Http404
-from django.shortcuts import get_object_or_404
 
 from apps.accounts.models import User
 from apps.assignments.models import Criterion
+from apps.defenses.services import closed_work
 from apps.reviews.feedback_services import active_submitted_reviews
 from apps.submissions.models import Submission
 
@@ -76,13 +76,9 @@ ExternalTextPolicy = Callable[[tuple[Source, ...]], Mapping[str, str] | None]
 
 
 def _owned_work(owner: User | AnonymousUser, code: UUID) -> Submission:
-    if not isinstance(owner, User) or not owner.is_teacher:
+    if not isinstance(owner, User):
         raise Http404
-    return get_object_or_404(
-        Submission.objects.select_related("assignment"),
-        assignment__course__owner=owner,
-        public_code=code,
-    )
+    return closed_work(owner, code)
 
 
 def _snapshot(work: Submission) -> ContextSnapshot:
@@ -161,7 +157,30 @@ def prepare_external_context(
     work = _owned_work(owner, code)
     if policy is None:
         raise ExternalContextError("External text policy is required.")
-    snapshot = _snapshot(work)
+    return _prepare_snapshot(_snapshot(work), policy)
+
+
+def prepare_reviewed_context(
+    owner: User | AnonymousUser,
+    code: UUID,
+    *,
+    reviewed: ContextSnapshot,
+    approved_text: Mapping[str, str],
+) -> PreparedContext:
+    """Собрать пакет из явно согласованных текстов неизменившегося снимка."""
+    snapshot = build_context(owner, code)
+    if snapshot != reviewed:
+        raise ExternalContextError("The context changed after review.")
+
+    approved = dict(approved_text)
+    if approved.keys() - {source.key for source in snapshot.sources}:
+        raise ExternalContextError("The approved sources do not match the context.")
+    return _prepare_snapshot(
+        snapshot, lambda sources: {source.key: approved.get(source.key, "") for source in sources}
+    )
+
+
+def _prepare_snapshot(snapshot: ContextSnapshot, policy: ExternalTextPolicy) -> PreparedContext:
     if snapshot.extraction.status != ExtractionStatus.READY:
         raise ExternalContextError("Submission text is unavailable.")
     if sum(len(source.text.encode("utf-8")) for source in snapshot.sources) > MAX_EXTERNAL_BYTES:

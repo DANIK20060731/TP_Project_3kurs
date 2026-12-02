@@ -72,8 +72,32 @@ def extract_submission(file_key: str) -> Extraction:
     except (OSError, subprocess.CalledProcessError):
         return Extraction(ExtractionStatus.UNAVAILABLE, content_id)
 
-    status, rows = json.loads(parsed.stdout)
-    fragments = tuple(
-        Fragment(f"{kind}-{start}-{end}", kind, start, end, value) for start, end, value in rows
-    )
-    return Extraction(ExtractionStatus(status), content_id, fragments)
+    try:
+        return _read_parser_output(parsed.stdout, kind, content_id)
+    except (ValueError, TypeError, RecursionError):
+        return Extraction(ExtractionStatus.UNAVAILABLE, content_id)
+
+
+def _read_parser_output(output: bytes, kind: str, content_id: str) -> Extraction:
+    response = json.loads(output)
+    if not isinstance(response, list) or len(response) != 2:
+        raise ValueError
+    raw_status, rows = response
+    status = ExtractionStatus(raw_status)
+    if not isinstance(rows, list) or bool(rows) != (status == ExtractionStatus.READY):
+        raise ValueError
+    fragments = []
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 3:
+            raise ValueError
+        start, end, value = row
+        if (
+            type(start) is not int
+            or type(end) is not int
+            or not 1 <= start <= end
+            or not isinstance(value, str)
+            or not value.strip()
+        ):
+            raise ValueError
+        fragments.append(Fragment(f"{kind}-{start}-{end}", kind, start, end, value))
+    return Extraction(status, content_id, tuple(fragments))
