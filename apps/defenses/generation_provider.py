@@ -1,0 +1,126 @@
+"""Внешний поставщик черновиков вопросов."""
+
+import json
+import os
+import re
+from http.client import HTTPException, HTTPMessage
+from time import monotonic
+from typing import IO, Protocol
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from apps.defenses.generation_contract import SYSTEM_INSTRUCTION, GenerationError
+
+_ENDPOINT = "https://api.deepseek.com/chat/completions"
+_TIMEOUT_SECONDS = 20
+_MAX_RESPONSE_BYTES = 64 * 1024
+_MAX_OUTPUT_TOKENS = 4096
+
+
+class QuestionProvider(Protocol):
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def model(self) -> str: ...
+
+    def generate(self, context: dict[str, object]) -> object: ...
+
+
+class _ResponseBody(Protocol):
+    def read1(self, size: int, /) -> bytes: ...
+
+
+class _NoRedirects(HTTPRedirectHandler):
+    def redirect_request(
+        self, req: Request, fp: IO[bytes], code: int, msg: str, headers: HTTPMessage, newurl: str
+    ) -> None:
+        return None
+
+
+class DeepSeekProvider:
+    name = "deepseek"
+
+    def __init__(self, *, enabled: bool, key: str, model: str) -> None:
+        self._enabled = enabled
+        self._key = key
+        self.model = model
+
+    def generate(self, context: dict[str, object]) -> object:
+        if not self._enabled or not self._key or not self.model:
+            raise GenerationError("not_configured")
+
+        body = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": SYSTEM_INSTRUCTION},
+                {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
+            ],
+            "stream": False,
+            "response_format": {"type": "json_object"},
+            "max_tokens": _MAX_OUTPUT_TOKENS,
+            "thinking": {"type": "disabled"},
+        }
+        request = Request(
+            _ENDPOINT,
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {self._key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        deadline = monotonic() + _TIMEOUT_SECONDS
+        try:
+            with build_opener(_NoRedirects).open(request, timeout=_TIMEOUT_SECONDS) as response:
+                raw = _read_answer(response, deadline)
+        except HTTPError as exc:
+            exc.close()
+            code = "limit" if exc.code in {402, 413, 429} else "provider_error"
+            raise GenerationError(code) from None
+        except URLError as exc:
+            code = "timeout" if isinstance(exc.reason, TimeoutError) else "provider_error"
+            raise GenerationError(code) from None
+        except TimeoutError:
+            raise GenerationError("timeout") from None
+        except (OSError, HTTPException, ValueError):
+            raise GenerationError("provider_error") from None
+
+        return _decode_answer(raw)
+
+
+def _read_answer(response: _ResponseBody, deadline: float) -> bytearray:
+    raw = bytearray()
+    while monotonic() < deadline:
+        # DeepSeek может присылать пустые строки во время ожидания результата.
+        chunk = response.read1(min(8192, _MAX_RESPONSE_BYTES + 1 - len(raw)))
+        if monotonic() >= deadline:
+            break
+        raw.extend(chunk)
+        if len(raw) > _MAX_RESPONSE_BYTES:
+            raise GenerationError("limit")
+        if not chunk:
+            return raw
+    raise GenerationError("timeout")
+
+
+def _decode_answer(raw: bytearray) -> object:
+    try:
+        choice = json.loads(raw)["choices"][0]
+        finish_reason = choice["finish_reason"]
+        if finish_reason == "length":
+            raise GenerationError("limit")
+        if finish_reason != "stop":
+            raise GenerationError("invalid_response")
+        return json.loads(choice["message"]["content"])
+    except (UnicodeError, ValueError, TypeError, IndexError, KeyError, RecursionError):
+        raise GenerationError("invalid_response") from None
+
+
+def configured_provider() -> QuestionProvider:
+    model = os.environ.get("DEEPSEEK_MODEL", "").strip()
+    return DeepSeekProvider(
+        enabled=os.environ.get("DEEPSEEK_ENABLED") == "1",
+        key=os.environ.get("DEEPSEEK_API_KEY", "").strip(),
+        model=model if re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", model) else "",
+    )

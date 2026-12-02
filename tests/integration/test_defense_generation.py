@@ -1,15 +1,17 @@
 """T-022: generation requests, validation, persistence and ownership."""
 
 import json
+from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 from django.http import Http404
+from django.utils import timezone
 
 from apps.defense_context.services import build_context
 from apps.defenses.generation_contract import GenerationError
 from apps.defenses.generation_services import generate_questions, generation_attempts
-from apps.defenses.models import Defense, DefenseQuestion
+from apps.defenses.models import Defense, DefenseQuestion, GenerationAttempt
 from tests.factories import TeacherFactory
 from tests.integration.test_author_feedback import feedback_case as feedback_case
 from tests.integration.test_defense_context import (
@@ -189,4 +191,45 @@ def test_only_owner_can_start_or_read_attempts(generation_case):
             generate_questions(unauthorized, defense.pk, provider=provider, **reviewed_context)
         with pytest.raises(Http404):
             list(generation_attempts(unauthorized, defense.pk))
+    assert len(provider.requests) == 1
+
+
+def test_approved_text_with_nul_cannot_be_sent_or_saved(generation_case):
+    owner, defense, reviewed_context = generation_case
+    reviewed_context["approved_text"][SOURCE_KEY] = APPROVED_TEXT + "\x00"
+    provider = FakeProvider(response=question_response())
+
+    attempt = generate_questions(owner, defense.pk, provider=provider, **reviewed_context)
+
+    assert attempt.status == GenerationAttempt.Status.ERROR
+    assert attempt.error_code == GenerationAttempt.ErrorCode.CONTEXT_UNAVAILABLE
+    assert attempt.snapshot == {}
+    assert provider.requests == []
+
+
+def test_extra_launch_waits_for_running_attempt_and_can_retry_after_interruption(generation_case):
+    owner, defense, reviewed_context = generation_case
+    provider = FakeProvider(response=question_response())
+    abandoned = GenerationAttempt.objects.create(
+        defense=defense,
+        initiated_by=owner,
+        provider=provider.name,
+        model=provider.model,
+        instruction_version="test",
+        snapshot={},
+    )
+
+    assert generate_questions(owner, defense.pk, provider=provider, **reviewed_context) == abandoned
+    assert provider.requests == []
+
+    GenerationAttempt.objects.filter(pk=abandoned.pk).update(
+        created_at=timezone.now() - timedelta(minutes=3)
+    )
+    ready = generate_questions(owner, defense.pk, provider=provider, **reviewed_context)
+
+    abandoned.refresh_from_db()
+    assert abandoned.status == GenerationAttempt.Status.ERROR
+    assert abandoned.error_code == GenerationAttempt.ErrorCode.INTERRUPTED
+    assert ready.status == GenerationAttempt.Status.READY
+    assert ready.pk != abandoned.pk
     assert len(provider.requests) == 1
