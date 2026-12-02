@@ -192,7 +192,8 @@ def _prepare_snapshot(snapshot: ContextSnapshot, policy: ExternalTextPolicy) -> 
         if sanitized is None or sanitized.keys() != keys:
             raise ValueError
         texts = {key: sanitized[key] for key in keys}
-        if any(type(value) is not str for value in texts.values()):
+        # Нулевые символы несовместимы с хранением внешнего пакета в PostgreSQL JSONB.
+        if any(type(value) is not str or "\x00" in value for value in texts.values()):
             raise ValueError
         if sum(len(text.encode("utf-8")) for text in texts.values()) > MAX_EXTERNAL_BYTES:
             raise ValueError
