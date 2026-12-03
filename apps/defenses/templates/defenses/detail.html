@@ -2,6 +2,7 @@
 {% block title %}Мини-защита автора{% endblock %}
 {% block content %}
   <p><a href="{% url 'defenses:work' defense.submission.public_code %}">Работа и рецензии</a></p>
+  <p><a href="{% url 'analytics:dashboard' defense.submission.assignment_id %}">Дашборд задания</a></p>
   <h1>Мини-защита автора</h1>
   <p>{{ defense.student.username }} · {{ defense.get_status_display }}</p>
   <p>Создал: {{ defense.created_by.username|default:"—" }} · {{ defense.created_at }}</p>
@@ -13,12 +14,18 @@
     {% for question, form in rows %}
       <form method="post" action="{{ change_url }}" class="card">
         {% include "defenses/_revision.html" %}
-        <input type="hidden" name="question" value="{{ question.pk|stringformat:'d' }}">
+        <input type="hidden"
+               name="question"
+               value="{{ question.pk|stringformat:'d' }}">
         <h2>Вопрос {{ forloop.counter }}</h2>
         <p>{{ question.get_origin_display }} · {{ question.updated_by.username|default:"—" }}</p>
         {% include "_form_fields.html" %}
         <button type="submit" name="action" value="edit" class="btn-secondary">Сохранить вопрос</button>
-        <button type="submit" name="action" value="delete" class="btn-secondary" formnovalidate>Удалить вопрос</button>
+        <button type="submit"
+                name="action"
+                value="delete"
+                class="btn-secondary"
+                formnovalidate>Удалить вопрос</button>
       </form>
     {% endfor %}
     <form method="post" action="{{ change_url }}" class="form-narrow">
@@ -27,6 +34,7 @@
       {% include "_form_fields.html" with form=add_form %}
       <button type="submit" name="action" value="add" class="btn-primary">Добавить вопрос</button>
     </form>
+    {% include "defenses/_generation.html" %}
     {% if rows %}
       <form method="post" action="{{ change_url }}">
         {% include "defenses/_revision.html" %}

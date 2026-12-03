@@ -1,5 +1,6 @@
-"""Закрытые страницы владельца курса для ручной мини-защиты."""
+"""Закрытые страницы владельца курса для мини-защиты."""
 
+from dataclasses import asdict
 from typing import cast
 from uuid import UUID
 
@@ -7,17 +8,21 @@ from django import forms
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.crypto import constant_time_compare, salted_hmac
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_POST, require_safe
+from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
 from apps.accounts.models import User
 from apps.accounts.permissions import teacher_required
+from apps.defense_context.extraction import ExtractionStatus
+from apps.defense_context.services import MAX_EXTERNAL_BYTES, ContextSnapshot, build_context
 from apps.reviews.feedback_services import feedback_data
 from apps.submissions.attachments import work_attachment
 from apps.submissions.models import Submission
 
-from .forms import AuthorChoice, ChangeForm, QuestionForm, ResultForm
-from .models import Defense, DefenseQuestion
+from .forms import AuthorChoice, ChangeForm, ProposalForm, QuestionForm, ResultForm
+from .generation_services import generate_questions, generation_attempts
+from .models import Defense, DefenseQuestion, GenerationAttempt, QuestionProposal
 from .services import authors, closed_work, transition
 
 
@@ -84,16 +89,46 @@ def create(request: HttpRequest, code: UUID) -> HttpResponse:
     return _work_page(request, submission, form, status=400)
 
 
+def _proposal_rows(
+    owner: User,
+    defense: Defense,
+    questions: list[DefenseQuestion],
+    invalid_form: ProposalForm | None,
+) -> list[tuple[GenerationAttempt, list[tuple[QuestionProposal, ProposalForm | None]], bool]]:
+    approved = {question.suggestion_id for question in questions}
+    attempts = (
+        generation_attempts(owner, defense.pk).defer("snapshot").prefetch_related("proposals")
+    )
+    rows = []
+    for attempt in attempts:
+        proposals = []
+        has_error = False
+        for proposal in attempt.proposals.all():
+            prefix = str(proposal.pk)
+            form = None
+            if proposal.pk not in approved:
+                if invalid_form is not None and invalid_form.prefix == prefix:
+                    form = invalid_form
+                    has_error = True
+                else:
+                    form = ProposalForm(prefix=prefix, initial={"text": proposal.question})
+            proposals.append((proposal, form))
+        rows.append((attempt, proposals, has_error))
+    return rows
+
+
 def _card(
     request: HttpRequest,
     defense: Defense,
     *,
     question_form: QuestionForm | None = None,
     result_forms: list[tuple[DefenseQuestion, ResultForm]] | None = None,
+    proposal_form: ProposalForm | None = None,
     error: str = "",
     status: int = 200,
 ) -> HttpResponse:
     questions = list(defense.questions.select_related("updated_by", "recorded_by"))
+    attempts = []
     if defense.status == Defense.Status.PREPARATION:
         rows: list[tuple[DefenseQuestion, QuestionForm | ResultForm]] = [
             (q, QuestionForm(instance=q, prefix=str(q.pk))) for q in questions
@@ -108,6 +143,7 @@ def _card(
             if question_form is not None and not question_form.instance.pk
             else QuestionForm(prefix="new")
         )
+        attempts = _proposal_rows(cast(User, request.user), defense, questions, proposal_form)
     else:
         rows = (
             [(q, ResultForm(instance=q, prefix=str(q.pk))) for q in questions]
@@ -118,7 +154,13 @@ def _card(
     return render(
         request,
         "defenses/detail.html",
-        {"defense": defense, "rows": rows, "add_form": add_form, "error": error},
+        {
+            "defense": defense,
+            "rows": rows,
+            "add_form": add_form,
+            "error": error,
+            "attempts": attempts,
+        },
         status=status,
     )
 
@@ -132,9 +174,120 @@ def detail(request: HttpRequest, code: UUID, pk: int) -> HttpResponse:
     return _card(request, defense)
 
 
+def _context_digest(defense: Defense, snapshot: ContextSnapshot) -> str:
+    return salted_hmac("defenses.context", repr((defense.pk, asdict(snapshot)))).hexdigest()
+
+
+SOURCE_LABELS = {
+    "assignment_title": "Название задания",
+    "assignment_description": "Описание задания",
+    "criterion_title": "Критерий рубрики",
+    "criterion_description": "Описание критерия",
+    "level_description": "Описание уровня",
+    "review_comment": "Комментарий рецензента",
+    "criterion_comment": "Комментарий к критерию",
+}
+
+
+@transaction.non_atomic_requests
+@teacher_required
+@require_http_methods(["GET", "HEAD", "POST"])
+@never_cache
+def generate(request: HttpRequest, code: UUID, pk: int) -> HttpResponse:
+    owner = cast(User, request.user)
+    submission = closed_work(owner, code)
+    defense = get_object_or_404(submission.defenses, pk=pk, status=Defense.Status.PREPARATION)
+    snapshot = build_context(owner, code)
+    digest = _context_digest(defense, snapshot)
+    available = (
+        snapshot.extraction.status == ExtractionStatus.READY
+        and sum(len(source.text.encode("utf-8")) for source in snapshot.sources)
+        <= MAX_EXTERNAL_BYTES
+    )
+    error = ""
+    status = 200
+    approved_text: dict[str, str] = {}
+    if request.method == "POST":
+        if not available or not constant_time_compare(request.POST.get("context", ""), digest):
+            error = "Контекст изменился или недоступен. Проверьте материалы заново."
+            status = 409
+        else:
+            selected = set(request.POST.getlist("source"))
+            approved_text = {
+                source.key: request.POST.get(f"text-{source.key}", "")
+                for source in snapshot.sources
+                if source.key in selected
+            }
+            if any(
+                approved_text.get(fragment.key, "").strip()
+                for fragment in snapshot.extraction.fragments
+            ):
+                generate_questions(
+                    owner, defense.pk, reviewed=snapshot, approved_text=approved_text
+                )
+                return redirect("defenses:detail", code, pk)
+            error = "Выберите хотя бы один непустой фрагмент работы."
+            status = 400
+    return render(
+        request,
+        "defenses/generate.html",
+        {
+            "defense": defense,
+            "sources": [
+                {
+                    "key": source.key,
+                    "label": SOURCE_LABELS.get(source.kind, "Фрагмент работы"),
+                    "text": approved_text.get(source.key, source.text),
+                    "selected": source.key in approved_text,
+                }
+                for source in snapshot.sources
+                if source.text.strip()
+            ]
+            if available
+            else [],
+            "context": digest,
+            "available": available,
+            "error": error,
+        },
+        status=status,
+    )
+
+
+def _approve(request: HttpRequest, defense: Defense, owner: User) -> HttpResponse | None:
+    identifier = forms.Form(request.POST)
+    identifier.fields["proposal"] = forms.UUIDField()
+    if not identifier.is_valid():
+        return _card(request, defense, error="Выберите предложение из карточки.", status=400)
+    proposal = get_object_or_404(
+        QuestionProposal,
+        pk=identifier.cleaned_data["proposal"],
+        attempt__defense=defense,
+        attempt__status=GenerationAttempt.Status.READY,
+    )
+    questions = defense.questions.all()
+    if questions.filter(suggestion_id=proposal.pk).exists():
+        return _card(request, defense, error="Предложение уже утверждено.", status=409)
+    form = ProposalForm(request.POST, prefix=str(proposal.pk))
+    if not form.is_valid():
+        return _card(request, defense, proposal_form=form, status=400)
+    text = form.cleaned_data["text"]
+    defense.questions.create(
+        text=text,
+        origin=DefenseQuestion.Origin.SUGGESTION,
+        source=proposal.quote,
+        suggestion_id=proposal.pk,
+        edited=text != proposal.question,
+        updated_by=owner,
+        order=(questions.order_by("-order").values_list("order", flat=True).first() or 0) + 1,
+    )
+    return None
+
+
 def _prepare(
     request: HttpRequest, defense: Defense, owner: User, action: str | None
 ) -> HttpResponse | None:
+    if action == "approve":
+        return _approve(request, defense, owner)
     questions = defense.questions.all()
     if action == "start":
         if not questions.exists():

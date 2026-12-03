@@ -22,6 +22,11 @@ class AuthorChoice(AuthorChoiceBase):
 
 
 class QuestionForm(QuestionFormBase):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.instance.origin == DefenseQuestion.Origin.SUGGESTION:
+            self.fields["source"].disabled = True
+
     class Meta:
         model = DefenseQuestion
         fields = ["text", "source"]
@@ -51,3 +56,9 @@ class ResultForm(QuestionFormBase):
 
 class ChangeForm(forms.Form):
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
+
+
+class ProposalForm(forms.Form):
+    text = forms.CharField(
+        label="Вопрос", max_length=1000, widget=forms.Textarea(attrs={"rows": 2})
+    )

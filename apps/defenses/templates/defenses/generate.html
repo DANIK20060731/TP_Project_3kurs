@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Материалы для генерации{% endblock %}
+{% block content %}
+  <p><a href="{% url 'defenses:detail' defense.submission.public_code defense.pk %}">Вернуться к мини-защите</a></p>
+  <h1>Материалы для генерации</h1>
+  {% if error %}<p class="alert alert-error" role="alert">{{ error }}</p>{% endif %}
+  {% if available %}
+    <p>Выберите фрагменты для отправки в DeepSeek. Перед отправкой удалите персональные данные и закрытые сведения из выбранных текстов.</p>
+    <form method="post" data-defense-generation>
+      {% csrf_token %}
+      <input type="hidden" name="context" value="{{ context }}">
+      {% for source in sources %}
+        <fieldset class="card">
+          <legend>{{ source.label }} · {{ source.key }}</legend>
+          <label>
+            <input type="checkbox"
+                   name="source"
+                   value="{{ source.key }}"
+                   {% if source.selected %}checked{% endif %}>
+            Отправить этот текст
+          </label>
+          <div class="field">
+            <label for="text-{{ source.key }}">Текст фрагмента</label>
+            <textarea name="text-{{ source.key }}" id="text-{{ source.key }}" rows="4">{{ source.text }}</textarea>
+          </div>
+        </fieldset>
+      {% endfor %}
+      <button type="submit" class="btn-primary">Запустить генерацию</button>
+      <p role="status" data-generation-progress></p>
+    </form>
+    <script src="{% static 'js/defense-generation.js' %}" defer></script>
+  {% else %}
+    <p>Текст работы недоступен для генерации. Вопросы можно добавить вручную в карточке защиты.</p>
+  {% endif %}
+{% endblock %}
