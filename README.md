@@ -32,6 +32,17 @@ Docker не обязателен: без него используется SQLit
 
 [Скриншоты для записки](docs/report/img/) и [сценарии e2e](docs/tasks/T-015-demo-e2e.md).
 
+## Демо мини-защиты
+
+```bash
+make migrate
+uv run python manage.py seed_demo --mini-defense
+make run
+```
+
+Для показа используйте задание «Демо: мини-защита» под учётной записью `teacher`.
+[Сценарии показа без API и лист оценки вопросов](docs/report/mini-defense-demo.md).
+
 ## Документы
 | Файл | Что внутри |
 |---|---|
