@@ -6,14 +6,16 @@ from uuid import UUID
 
 from django import forms
 from django.db import transaction
+from django.db.models import F
 from django.http import Http404, HttpRequest, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
 from apps.accounts.models import User
-from apps.accounts.permissions import teacher_required
+from apps.accounts.permissions import student_required, teacher_required
 from apps.defense_context.extraction import ExtractionStatus
 from apps.defense_context.services import (
     MAX_EXTERNAL_BYTES,
@@ -43,6 +45,41 @@ class CreateForm(forms.Form):
     def __init__(self, submission: Submission, data: QueryDict | None = None) -> None:
         super().__init__(data)
         self.fields["student"] = AuthorChoice(queryset=authors(submission), label="Автор")
+
+
+@student_required
+@require_safe
+@never_cache
+def student_question(request: HttpRequest, code: UUID) -> HttpResponse:
+    student = cast(User, request.user)
+    submission = get_object_or_404(
+        Submission.objects.filter(
+            authors__student=student,
+            authors__assignment_id=F("assignment_id"),
+            assignment__review_deadline__lte=timezone.now(),
+        ),
+        public_code=code,
+    )
+    defense = (
+        submission.defenses.filter(student=student, review__isnull=True)
+        .select_related("visible_question")
+        .first()
+    )
+    text = None
+    completed = defense is not None and defense.status == Defense.Status.COMPLETED
+    if defense is not None and defense.status == Defense.Status.IN_PROGRESS:
+        question = defense.visible_question
+        if question is not None and question.defense_id == defense.pk:
+            text = question.text
+    version = defense.revision if defense is not None else -1
+    partial = request.headers.get("HX-Request") == "true"
+    if partial and request.GET.get("version") == str(version):
+        return HttpResponse(status=204)
+    return render(
+        request,
+        "defenses/_student_question.html" if partial else "defenses/student.html",
+        {"code": code, "question": text, "completed": completed, "version": version},
+    )
 
 
 def _work_page(
@@ -469,14 +506,31 @@ def change(request: HttpRequest, code: UUID, pk: int) -> HttpResponse:
         )
     form = ChangeForm(request.POST)
     action = request.POST.get("action")
+    show_question = request.POST.get("show_question")
     if not form.is_valid() or form.cleaned_data["revision"] != defense.revision:
         return _card(
             request, defense, error="Карточка изменилась. Проверьте текущие данные.", status=409
         )
     if defense.status == Defense.Status.PREPARATION:
         response = _prepare(request, defense, owner, action)
+    elif (
+        defense.status == Defense.Status.IN_PROGRESS
+        and action is None
+        and show_question is not None
+        and not defense.is_reviewer
+    ):
+        try:
+            question_id = forms.IntegerField(min_value=1, max_value=2**63 - 1).clean(show_question)
+        except forms.ValidationError:
+            raise Http404 from None
+        question = get_object_or_404(defense.questions, pk=question_id)
+        response = _record(request, defense, owner, "record")
+        if response is None:
+            defense.visible_question = question
     elif defense.status == Defense.Status.IN_PROGRESS and action in ("record", "finish"):
         response = _record(request, defense, owner, action)
+        if response is None and action == "finish":
+            defense.visible_question = None
     else:
         return _card(request, defense, error="Действие недоступно на этом этапе.", status=409)
     if response is not None:

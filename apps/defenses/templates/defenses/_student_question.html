@@ -1,0 +1,16 @@
+<section class="card"
+         aria-live="polite"
+         {% if not completed %}
+           hx-get="{% url 'defenses:student_question' code %}?version={{ version|stringformat:'d' }}"
+           hx-trigger="every 3s"
+           hx-swap="outerHTML"
+         {% endif %}>
+  {% if completed %}
+    <p>Мини-защита завершена.</p>
+  {% elif question %}
+    <h2>Вопрос преподавателя</h2>
+    <p>{{ question|linebreaksbr }}</p>
+  {% else %}
+    <p>Ожидаем вопрос преподавателя.</p>
+  {% endif %}
+</section>

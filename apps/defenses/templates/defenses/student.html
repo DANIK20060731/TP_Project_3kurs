@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Мини-защита{% endblock %}
+{% block content %}
+  <h1>Мини-защита</h1>
+  <p>Оставьте страницу открытой во время звонка. Когда преподаватель покажет вопрос, он появится здесь.</p>
+  {% include "defenses/_student_question.html" %}
+{% endblock %}

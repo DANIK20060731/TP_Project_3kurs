@@ -15,6 +15,7 @@
     <p>
       <a href="{% url 'reviews:feedback' code %}">Рецензии и итоговая оценка</a>
     </p>
+    <p><a href="{% url 'defenses:student_question' code %}">Мини-защита</a></p>
   {% endif %}
   {% if expired %}<p>Срок сдачи истёк.</p>{% endif %}
   {% if form %}
