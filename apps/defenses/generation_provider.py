@@ -3,11 +3,14 @@
 import json
 import os
 import re
+import ssl
+import sys
 from http.client import HTTPException, HTTPMessage
+from pathlib import Path
 from time import monotonic
 from typing import IO, Protocol
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from apps.defenses.generation_contract import (
     REVIEWER_SYSTEM_INSTRUCTION,
@@ -17,6 +20,7 @@ from apps.defenses.generation_contract import (
 
 _MAX_RESPONSE_BYTES = 64 * 1024
 _MAX_OUTPUT_TOKENS = 4096
+_MACOS_CA_FILE = Path("/etc/ssl/cert.pem")
 
 
 class QuestionProvider(Protocol):
@@ -38,6 +42,13 @@ class _NoRedirects(HTTPRedirectHandler):
         self, req: Request, fp: IO[bytes], code: int, msg: str, headers: HTTPMessage, newurl: str
     ) -> None:
         return None
+
+
+def _tls_context() -> ssl.SSLContext:
+    paths = ssl.get_default_verify_paths()
+    if sys.platform == "darwin" and not (paths.cafile or paths.capath) and _MACOS_CA_FILE.is_file():
+        return ssl.create_default_context(cafile=str(_MACOS_CA_FILE))
+    return ssl.create_default_context()
 
 
 class _ChatCompletionsProvider:
@@ -80,9 +91,8 @@ class _ChatCompletionsProvider:
         )
         deadline = monotonic() + self._timeout_seconds
         try:
-            with build_opener(_NoRedirects).open(
-                request, timeout=self._timeout_seconds
-            ) as response:
+            opener = build_opener(_NoRedirects, HTTPSHandler(context=_tls_context()))
+            with opener.open(request, timeout=self._timeout_seconds) as response:
                 raw = _read_answer(response, deadline)
         except HTTPError as exc:
             exc.close()

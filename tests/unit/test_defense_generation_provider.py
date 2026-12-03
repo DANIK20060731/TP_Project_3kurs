@@ -1,7 +1,9 @@
 """Проверки HTTP-контракта DeepSeek без сети."""
 
 import json
+import ssl
 from io import BytesIO
+from types import SimpleNamespace
 from urllib.error import HTTPError
 
 import pytest
@@ -19,8 +21,24 @@ def stub_http(monkeypatch, *, response=None, error=None):
             return response
 
     requests = []
-    monkeypatch.setattr(generation_provider, "build_opener", lambda handler: Opener())
+    monkeypatch.setattr(generation_provider, "build_opener", lambda *handlers: Opener())
     return requests
+
+
+def test_uses_macos_ca_bundle_when_python_has_no_default_store(monkeypatch, tmp_path):
+    ca_file = tmp_path / "cert.pem"
+    ca_file.touch()
+    supplied = []
+    monkeypatch.setattr(generation_provider.sys, "platform", "darwin")
+    monkeypatch.setattr(generation_provider, "_MACOS_CA_FILE", ca_file)
+    monkeypatch.setattr(
+        ssl, "get_default_verify_paths", lambda: SimpleNamespace(cafile=None, capath=None)
+    )
+    monkeypatch.setattr(ssl, "create_default_context", lambda **kwargs: supplied.append(kwargs))
+
+    generation_provider._tls_context()
+
+    assert supplied == [{"cafile": str(ca_file)}]
 
 
 @pytest.fixture

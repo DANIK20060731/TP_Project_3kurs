@@ -26,6 +26,7 @@ up: ## Поднять Postgres/Redis/Mailpit (нужен Docker; без него
 down: ## Остановить контейнеры
 	docker compose down
 
+run: MANAGE := $(UV) run $(if $(wildcard .env),--env-file .env) python manage.py
 run: migrate ## Запустить dev-сервер на :8000
 	$(MANAGE) runserver 0.0.0.0:8000
 
