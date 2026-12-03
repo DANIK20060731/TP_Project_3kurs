@@ -26,6 +26,7 @@ from apps.submissions.attachments import work_attachment
 from apps.submissions.models import Submission
 
 from .forms import AuthorChoice, ChangeForm, ProposalForm, QuestionForm, ResultForm
+from .generation_provider import configured_provider
 from .generation_services import generate_questions, generation_attempts
 from .models import Defense, DefenseQuestion, GenerationAttempt, QuestionProposal
 from .services import (
@@ -341,6 +342,10 @@ def generate(request: HttpRequest, code: UUID, pk: int) -> HttpResponse:
             else [],
             "context": digest,
             "available": available,
+            "generation_provider": {
+                "deepseek": "DeepSeek",
+                "plusvibe": "PlusVibeAPI",
+            }.get(configured_provider().name, "поставщику генерации"),
             "missing_criterion_comment": review is not None and not comment_keys,
             "error": error,
         },

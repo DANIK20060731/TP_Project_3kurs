@@ -15,8 +15,6 @@ from apps.defenses.generation_contract import (
     GenerationError,
 )
 
-_ENDPOINT = "https://api.deepseek.com/chat/completions"
-_TIMEOUT_SECONDS = 20
 _MAX_RESPONSE_BYTES = 64 * 1024
 _MAX_OUTPUT_TOKENS = 4096
 
@@ -42,8 +40,11 @@ class _NoRedirects(HTTPRedirectHandler):
         return None
 
 
-class DeepSeekProvider:
-    name = "deepseek"
+class _ChatCompletionsProvider:
+    name: str
+    _endpoint: str
+    _timeout_seconds: int
+    _options: dict[str, object]
 
     def __init__(self, *, enabled: bool, key: str, model: str) -> None:
         self._enabled = enabled
@@ -66,10 +67,10 @@ class DeepSeekProvider:
             "stream": False,
             "response_format": {"type": "json_object"},
             "max_tokens": _MAX_OUTPUT_TOKENS,
-            "thinking": {"type": "disabled"},
+            **self._options,
         }
-        request = Request(
-            _ENDPOINT,
+        request = Request(  # noqa: S310  # Адреса HTTPS заданы в классах поставщиков.
+            self._endpoint,
             data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
             headers={
                 "Authorization": f"Bearer {self._key}",
@@ -77,9 +78,11 @@ class DeepSeekProvider:
             },
             method="POST",
         )
-        deadline = monotonic() + _TIMEOUT_SECONDS
+        deadline = monotonic() + self._timeout_seconds
         try:
-            with build_opener(_NoRedirects).open(request, timeout=_TIMEOUT_SECONDS) as response:
+            with build_opener(_NoRedirects).open(
+                request, timeout=self._timeout_seconds
+            ) as response:
                 raw = _read_answer(response, deadline)
         except HTTPError as exc:
             exc.close()
@@ -94,6 +97,20 @@ class DeepSeekProvider:
             raise GenerationError("provider_error") from None
 
         return _decode_answer(raw)
+
+
+class DeepSeekProvider(_ChatCompletionsProvider):
+    name = "deepseek"
+    _endpoint = "https://api.deepseek.com/chat/completions"
+    _timeout_seconds = 20
+    _options = {"thinking": {"type": "disabled"}}
+
+
+class PlusVibeProvider(_ChatCompletionsProvider):
+    name = "plusvibe"
+    _endpoint = "https://plusvibeapi.ru/v1/chat/completions"
+    _timeout_seconds = 40
+    _options = {"reasoning_effort": "none"}
 
 
 def _read_answer(response: _ResponseBody, deadline: float) -> bytearray:
@@ -125,9 +142,19 @@ def _decode_answer(raw: bytearray) -> object:
 
 
 def configured_provider() -> QuestionProvider:
+    if os.environ.get("PLUSVIBE_ENABLED") == "1":
+        model = os.environ.get("PLUSVIBE_MODEL", "deepseek-v4.1-flash").strip()
+        key = os.environ.get("PLUSVIBE_API_KEY", "").strip()
+        return PlusVibeProvider(
+            enabled=True,
+            key=key if key.startswith("sk-pv-") else "",
+            model=model if re.fullmatch(r"[a-zA-Z0-9._/:-]{1,128}", model) else "",
+        )
+
     model = os.environ.get("DEEPSEEK_MODEL", "").strip()
+    key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     return DeepSeekProvider(
         enabled=os.environ.get("DEEPSEEK_ENABLED") == "1",
-        key=os.environ.get("DEEPSEEK_API_KEY", "").strip(),
+        key="" if key.startswith("sk-pv-") else key,
         model=model if re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", model) else "",
     )
