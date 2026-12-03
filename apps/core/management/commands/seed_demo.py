@@ -5,6 +5,7 @@
 """
 
 import logging
+from argparse import ArgumentParser
 from datetime import timedelta
 from decimal import Decimal
 from uuid import uuid4
@@ -64,17 +65,90 @@ DEMO_ASSIGNMENTS: list[tuple[str, str, list[str], str, int]] = [
 ]
 DEMO_REVIEW_WINDOW_DAYS = 7
 DEMO_COMPLETED_TITLE = "Демо: анализ требований"
+DEMO_DEFENSE_TITLE = "Демо: мини-защита"
 DEMO_CRITERIA = ("Полнота требований", "Проверяемость", "Обоснованность")
 DEMO_LEVELS = ("Нужно доработать", "Частично выполнено", "Выполнено полностью")
 DEMO_REVIEWS = (
-    (1, "норм"),
-    (3, "Требования описаны ясно, указаны проверяемые условия приёмки и ограничения системы."),
-    (2, "Стоит добавить граничные случаи и связать каждое требование с целью проекта."),
+    ((1, 1, 1), "норм", ""),
+    (
+        (3, 3, 3),
+        "Требования описаны ясно, указаны проверяемые условия приёмки и ограничения системы.",
+        "",
+    ),
+    (
+        (2, 2, 2),
+        "Стоит добавить граничные случаи и связать каждое требование с целью проекта.",
+        "",
+    ),
 )
+DEMO_DEFENSE_WORKS = {
+    1: (
+        "Бронирование аудитории при одновременных запросах.\n"
+        "Заявки на одну аудиторию и один временной интервал обрабатываются последовательно.\n"
+        "Первый запрос подтверждает бронь, второй получает отказ "
+        "с предложением другого интервала.\n"
+        "Повтор запроса с прежним номером возвращает сохранённый результат.\n"
+        "Приёмочный тест проверяет отказ для занятого интервала и повтор запроса после тайм-аута.\n"
+    ),
+    2: (
+        "Отмена бронирования и уведомление очереди.\n"
+        "После отмены подтверждённого бронирования интервал снова становится доступным.\n"
+        "Система уведомляет первого участника очереди и резервирует интервал на десять минут.\n"
+        "Если участник не ответил вовремя, система уведомляет следующего участника.\n"
+        "Приёмочный тест проверяет доступность интервала при отмене с пустой очередью.\n"
+    ),
+}
+DEMO_DEFENSE_REVIEWS = {
+    1: (
+        (
+            (2, 1, 3),
+            "норм",
+            "Нет проверки двух одновременных заявок на один интервал.",
+        ),
+        (
+            (3, 2, 3),
+            "Отчёт ясно описывает последовательную обработку заявок, причину отказа и повтор "
+            "после тайм-аута. Пример показывает поведение при занятом интервале и сохраняет "
+            "результат первого запроса. Для полноценной приёмки стоит добавить случай двух "
+            "клиентов, отправляющих запросы одновременно, и проверку состояния после отказа.",
+            "Задайте одновременный запуск двух заявок и проверьте число подтверждённых броней.",
+        ),
+        (
+            (2, 3, 2),
+            "Ожидаемый результат повторной отправки понятен, но остаётся открытым вопрос "
+            "о сроке хранения номера операции. Предлагаю уточнить источник этого номера, "
+            "правило очистки сохранённых результатов, обработку повторов с изменёнными "
+            "параметрами и ожидаемое поведение при повторном обращении после истечения срока.",
+            "Сценарий повтора проверяемый, если указать номер запроса и два ожидаемых ответа.",
+        ),
+    ),
+    2: (
+        (
+            (3, 2, 2),
+            "Таймер должен проверяться отдельным тестом.",
+            "Тест пустой очереди не проверяет передачу резерва через десять минут.",
+        ),
+        (
+            (2, 3, 3),
+            "Требование о пустой очереди проверяемо.",
+            "После отмены с пустой очередью доступность интервала можно проверить новой заявкой.",
+        ),
+        (
+            (2, 2, 3),
+            "Понятно, кого уведомляют следующим.",
+            "Добавьте проверку на границе таймера с двумя участниками очереди.",
+        ),
+    ),
+}
 
 
 class Command(BaseCommand):
     help = "Заполнить БД демо-данными"
+
+    def add_arguments(self, parser: ArgumentParser) -> None:
+        parser.add_argument(
+            "--mini-defense", action="store_true", help="Добавить задание для показа мини-защиты"
+        )
 
     def handle(self, *args: object, **options: object) -> None:
         files: list[str] = []
@@ -84,6 +158,8 @@ class Command(BaseCommand):
                 course = self._seed_courses()
                 self._seed_assignments(course)
                 self._seed_completed_assignment(course, files)
+                if options["mini_defense"]:
+                    self._seed_completed_assignment(course, files, mini_defense=True)
         except Exception:
             storage = submission_storage()
             for key in files:
@@ -169,11 +245,13 @@ class Command(BaseCommand):
             created += 1
         self.stdout.write(self.style.SUCCESS(f"Заданий создано: {created}"))
 
-    def _seed_completed_assignment(self, course: Course, files: list[str]) -> None:
+    def _seed_completed_assignment(
+        self, course: Course, files: list[str], *, mini_defense: bool = False
+    ) -> None:
         now = timezone.now()
         assignment, created = Assignment.objects.get_or_create(
             course=course,
-            title=DEMO_COMPLETED_TITLE,
+            title=DEMO_DEFENSE_TITLE if mini_defense else DEMO_COMPLETED_TITLE,
             defaults={
                 "description": "Сформулируйте требования к системе бронирования аудиторий.",
                 "allowed_formats": ["txt"],
@@ -211,6 +289,8 @@ class Command(BaseCommand):
                 "Система показывает свободные интервалы и запрещает пересечение бронирований.\n"
                 "При отмене бронирования интервал снова доступен для выбора.\n"
             )
+            if mini_defense:
+                content = DEMO_DEFENSE_WORKS.get(number, content)
             key = storage.save(f"{uuid4().hex}.txt", ContentFile(content.encode()))
             files.append(key)
             work = Submission.objects.create(
@@ -219,28 +299,36 @@ class Command(BaseCommand):
             SubmissionAuthor.objects.create(assignment=assignment, submission=work, student=student)
 
         run = run_allocation(course.owner, assignment.pk)
-        conflict = assignment.submissions.get(submitted_by__username="student01")
-        rows = (
-            ReviewAssignment.objects.filter(run=run, submission=conflict)
-            .select_related("reviewer")
-            .order_by("reviewer__username")
-        )
+        criteria = tuple(rubric.criteria.prefetch_related("levels"))
         level_ids = {
-            points: dict(
-                rubric.criteria.filter(levels__points=points).values_list("pk", "levels__pk")
-            )
-            for points, _ in DEMO_REVIEWS
+            (criterion.pk, level.points): level.pk
+            for criterion in criteria
+            for level in criterion.levels.all()
         }
-        for row, (points, comment) in zip(rows, DEMO_REVIEWS, strict=True):
-            save_review(
-                row.reviewer,
-                assignment.pk,
-                conflict.public_code,
-                version=0,
-                comment=comment,
-                scores={criterion: (level, "") for criterion, level in level_ids[points].items()},
-                submit=True,
+        reviews_by_work = DEMO_DEFENSE_REVIEWS if mini_defense else {1: DEMO_REVIEWS}
+        for number, reviews in reviews_by_work.items():
+            work = assignment.submissions.get(submitted_by__username=f"student{number:02d}")
+            rows = (
+                ReviewAssignment.objects.filter(run=run, submission=work)
+                .select_related("reviewer")
+                .order_by("reviewer__username")
             )
+            for row, (points, comment, note) in zip(rows, reviews, strict=True):
+                save_review(
+                    row.reviewer,
+                    assignment.pk,
+                    work.public_code,
+                    version=0,
+                    comment=comment,
+                    scores={
+                        criterion.pk: (
+                            level_ids[criterion.pk, Decimal(score)],
+                            note if criterion.title == "Проверяемость" else "",
+                        )
+                        for criterion, score in zip(criteria, points, strict=True)
+                    },
+                    submit=True,
+                )
         assignment.review_deadline = timezone.now()
         assignment.save(update_fields=["review_deadline"])
         self.stdout.write(self.style.SUCCESS(f"Завершённое демозадание: «{assignment.title}»"))
