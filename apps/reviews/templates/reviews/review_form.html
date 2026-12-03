@@ -16,6 +16,9 @@
   {% elif not editable %}
     <p class="alert alert-info">Срок рецензирования истёк. Доступен просмотр.</p>
   {% endif %}
+  {% if show_defense_link %}
+    <p><a href="{% url 'defenses:reviewer_question' assignment_pk public_code %}">Мини-защита рецензента</a></p>
+  {% endif %}
   <form id="review-form"
         method="post"
         action="{% url 'reviews:review' assignment_pk public_code %}"

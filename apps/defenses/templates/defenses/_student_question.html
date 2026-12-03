@@ -1,11 +1,13 @@
 <section class="card"
          aria-live="polite"
-         {% if not completed %}
-           hx-get="{% url 'defenses:student_question' code %}?version={{ version|stringformat:'d' }}"
+         {% if not completed and not unavailable %}
+           hx-get="{{ screen_url }}?version={{ version|stringformat:'d' }}"
            hx-trigger="every 3s"
            hx-swap="outerHTML"
          {% endif %}>
-  {% if completed %}
+  {% if unavailable %}
+    <p>Рецензия аннулирована. Мини-защита недоступна.</p>
+  {% elif completed %}
     <p>Мини-защита завершена.</p>
   {% elif question %}
     <h2>Вопрос преподавателя</h2>

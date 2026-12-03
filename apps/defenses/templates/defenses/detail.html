@@ -56,15 +56,13 @@
         <fieldset class="card">
           <legend>Вопрос {{ forloop.counter }}</legend>
           {% include "defenses/_question.html" %}
-          {% if not defense.is_reviewer %}
-            {% if question.pk == defense.visible_question_id %}
-              <p>Студент видит этот вопрос.</p>
-            {% else %}
-              <button type="submit"
-                      name="show_question"
-                      value="{{ question.pk|stringformat:'d' }}"
-                      class="btn-secondary">Сохранить и показать студенту</button>
-            {% endif %}
+          {% if question.pk == defense.visible_question_id %}
+            <p>Студент видит этот вопрос.</p>
+          {% else %}
+            <button type="submit"
+                    name="show_question"
+                    value="{{ question.pk|stringformat:'d' }}"
+                    class="btn-secondary">Сохранить и показать студенту</button>
           {% endif %}
           {% include "_form_fields.html" %}
         </fieldset>

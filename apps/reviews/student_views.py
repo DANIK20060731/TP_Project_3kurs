@@ -101,6 +101,9 @@ def _write(
             "editable": editable,
             "invalidated": state.invalidated,
             "submitted_at": state.submitted_at,
+            "show_defense_link": assignment.phase == Phase.CLOSED
+            and state.submitted_at is not None
+            and not state.invalidated,
         },
         status=status,
     )
