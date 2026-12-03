@@ -120,6 +120,11 @@ def test_reviewer_generation_uses_only_bound_review(client, feedback_case, monke
             for source in preview.context["sources"]
             if source["text"] == "Замечание к точности 1"
         ]
+        for number, proposal in enumerate(response["questions"], 1):
+            proposal["question"] = (
+                f"Как фрагмент работы обосновывает оценку по точности ({number})?"
+            )
+            proposal["score_key"] = score_key
         selection = {
             "context": preview.context["context"],
             "source": [SOURCE_KEY],
@@ -129,9 +134,17 @@ def test_reviewer_generation_uses_only_bound_review(client, feedback_case, monke
         assert provider.requests == []
         selection["source"].append(score_key)
         selection[f"text-{score_key}"] = "Согласованное замечание"
+        response["questions"][0]["score_key"] = "review-2-criterion-2"
+        assert client.post(url, selection).status_code == 302
+        rejected = defense.generation_attempts.get()
+        assert rejected.error_code == "invalid_response"
+        assert not rejected.proposals.exists()
+
+        response["questions"][0]["score_key"] = score_key
         assert client.post(url, selection).status_code == 302
 
-    (sent,) = provider.requests
+    assert len(provider.requests) == 2
+    sent = provider.requests[-1]
     assert sent["kind"] == "reviewer"
     (review,) = sent["reviews"]
     (score,) = review["scores"]
@@ -141,10 +154,11 @@ def test_reviewer_generation_uses_only_bound_review(client, feedback_case, monke
     assert sources[SOURCE_KEY] == fragment
     assert sources[score_key] == "Согласованное замечание"
     assert not any(text for key, text in sources.items() if key not in (SOURCE_KEY, score_key))
-    attempt = defense.generation_attempts.get()
+    attempt = defense.generation_attempts.get(status="ready")
     assert attempt.status == "ready"
     assert attempt.instruction_version == "reviewer-defense.v1"
     assert attempt.proposals.count() == 5
+    assert set(attempt.proposals.values_list("review_score_key", flat=True)) == {score_key}
 
 
 def test_reviewer_results_do_not_modify_author_grade_review_or_flags(client, feedback_case):

@@ -15,15 +15,27 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 from apps.accounts.models import User
 from apps.accounts.permissions import teacher_required
 from apps.defense_context.extraction import ExtractionStatus
-from apps.defense_context.services import MAX_EXTERNAL_BYTES, ContextSnapshot, build_context
-from apps.reviews.feedback_services import feedback_data
+from apps.defense_context.services import (
+    MAX_EXTERNAL_BYTES,
+    ContextSnapshot,
+    build_context,
+    reviewer_comment_keys,
+)
+from apps.reviews.feedback_services import active_submitted_reviews
 from apps.submissions.attachments import work_attachment
 from apps.submissions.models import Submission
 
 from .forms import AuthorChoice, ChangeForm, ProposalForm, QuestionForm, ResultForm
 from .generation_services import generate_questions, generation_attempts
 from .models import Defense, DefenseQuestion, GenerationAttempt, QuestionProposal
-from .services import authors, closed_work, transition
+from .services import (
+    authors,
+    closed_work,
+    review_summaries,
+    reviewer_link_valid,
+    reviewer_review_active,
+    transition,
+)
 
 
 class CreateForm(forms.Form):
@@ -35,14 +47,28 @@ class CreateForm(forms.Form):
 def _work_page(
     request: HttpRequest, submission: Submission, form: CreateForm, *, status: int = 200
 ) -> HttpResponse:
+    defenses = submission.defenses.select_related(
+        "student", "submission", "review__assignment__run"
+    ).order_by("student__username", "pk")
+    reviews = (
+        active_submitted_reviews(submission)
+        .select_related("assignment__reviewer")
+        .prefetch_related("scores")
+        .order_by("pk")
+    )
     return render(
         request,
         "defenses/work.html",
         {
             "work": submission,
-            "feedback": feedback_data(submission),
             "form": form,
-            "defenses": submission.defenses.select_related("student").order_by("student__username"),
+            "author_defenses": [defense for defense in defenses if not defense.is_reviewer],
+            "reviewer_defenses": [
+                defense
+                for defense in defenses
+                if defense.is_reviewer and reviewer_link_valid(defense)
+            ],
+            "reviews": review_summaries(submission, reviews),
         },
         status=status,
     )
@@ -77,10 +103,10 @@ def create(request: HttpRequest, code: UUID) -> HttpResponse:
     form = CreateForm(submission, request.POST)
     if form.is_valid():
         student = form.cleaned_data["student"]
-        existing = submission.defenses.filter(student=student).first()
+        existing = submission.defenses.filter(student=student, review__isnull=True).first()
         if existing:
             return redirect("defenses:detail", code, existing.pk)
-        if feedback_data(submission).reviews:
+        if active_submitted_reviews(submission).exists():
             defense = Defense.objects.create(
                 submission=submission, student=student, created_by=owner
             )
@@ -89,20 +115,61 @@ def create(request: HttpRequest, code: UUID) -> HttpResponse:
     return _work_page(request, submission, form, status=400)
 
 
+@teacher_required
+@require_POST
+@never_cache
+@transaction.atomic
+def reviewer_create(request: HttpRequest, code: UUID, review_code: UUID) -> HttpResponse:
+    owner = cast(User, request.user)
+    submission = closed_work(owner, code, lock=True)
+    review = get_object_or_404(
+        active_submitted_reviews(submission).select_related("assignment"), public_code=review_code
+    )
+    defense, _ = Defense.objects.get_or_create(
+        review=review,
+        defaults={
+            "submission": submission,
+            "student_id": review.assignment.reviewer_id,
+            "created_by": owner,
+        },
+    )
+    if not reviewer_link_valid(defense):
+        raise Http404
+    return redirect("defenses:detail", code, defense.pk)
+
+
+def _defense(submission: Submission, pk: int) -> Defense:
+    defense = get_object_or_404(
+        submission.defenses.select_related("submission", "review__assignment__run"), pk=pk
+    )
+    if not reviewer_link_valid(defense):
+        raise Http404
+    return defense
+
+
 def _proposal_rows(
     owner: User,
     defense: Defense,
     questions: list[DefenseQuestion],
     invalid_form: ProposalForm | None,
-) -> list[tuple[GenerationAttempt, list[tuple[QuestionProposal, ProposalForm | None]], bool]]:
+) -> list[tuple[GenerationAttempt, list[tuple[QuestionProposal, ProposalForm | None, str]], bool]]:
     approved = {question.suggestion_id for question in questions}
-    attempts = (
-        generation_attempts(owner, defense.pk).defer("snapshot").prefetch_related("proposals")
-    )
+    attempts = generation_attempts(owner, defense.pk).prefetch_related("proposals")
+    if not defense.is_reviewer:
+        attempts = attempts.defer("snapshot")
     rows = []
     for attempt in attempts:
         proposals = []
         has_error = False
+        comments = (
+            {
+                source["key"]: source["text"]
+                for source in attempt.snapshot.get("payload", {}).get("sources", [])
+                if source["kind"] == "criterion_comment"
+            }
+            if defense.is_reviewer
+            else {}
+        )
         for proposal in attempt.proposals.all():
             prefix = str(proposal.pk)
             form = None
@@ -112,7 +179,7 @@ def _proposal_rows(
                     has_error = True
                 else:
                     form = ProposalForm(prefix=prefix, initial={"text": proposal.question})
-            proposals.append((proposal, form))
+            proposals.append((proposal, form, comments.get(proposal.review_score_key, "")))
         rows.append((attempt, proposals, has_error))
     return rows
 
@@ -128,8 +195,9 @@ def _card(
     status: int = 200,
 ) -> HttpResponse:
     questions = list(defense.questions.select_related("updated_by", "recorded_by"))
+    read_only = not reviewer_review_active(defense)
     attempts = []
-    if defense.status == Defense.Status.PREPARATION:
+    if defense.status == Defense.Status.PREPARATION and not read_only:
         rows: list[tuple[DefenseQuestion, QuestionForm | ResultForm]] = [
             (q, QuestionForm(instance=q, prefix=str(q.pk))) for q in questions
         ]
@@ -151,6 +219,10 @@ def _card(
             else list(result_forms)
         )
         add_form = None
+    review = defense.review
+    review_summary = (
+        review_summaries(defense.submission, (review,))[0][1] if review is not None else None
+    )
     return render(
         request,
         "defenses/detail.html",
@@ -160,6 +232,8 @@ def _card(
             "add_form": add_form,
             "error": error,
             "attempts": attempts,
+            "read_only": read_only,
+            "review_summary": review_summary,
         },
         status=status,
     )
@@ -170,8 +244,7 @@ def _card(
 @never_cache
 def detail(request: HttpRequest, code: UUID, pk: int) -> HttpResponse:
     submission = closed_work(cast(User, request.user), code)
-    defense = get_object_or_404(submission.defenses, pk=pk)
-    return _card(request, defense)
+    return _card(request, _defense(submission, pk))
 
 
 def _context_digest(defense: Defense, snapshot: ContextSnapshot) -> str:
@@ -196,13 +269,19 @@ SOURCE_LABELS = {
 def generate(request: HttpRequest, code: UUID, pk: int) -> HttpResponse:
     owner = cast(User, request.user)
     submission = closed_work(owner, code)
-    defense = get_object_or_404(submission.defenses, pk=pk, status=Defense.Status.PREPARATION)
-    snapshot = build_context(owner, code)
+    defense = _defense(submission, pk)
+    if defense.status != Defense.Status.PREPARATION or not reviewer_review_active(defense):
+        raise Http404
+    review = defense.review
+    review_code = review.public_code if review is not None else None
+    snapshot = build_context(owner, code, review_code=review_code)
+    comment_keys = reviewer_comment_keys(snapshot) if review is not None else set()
     digest = _context_digest(defense, snapshot)
     available = (
         snapshot.extraction.status == ExtractionStatus.READY
         and sum(len(source.text.encode("utf-8")) for source in snapshot.sources)
         <= MAX_EXTERNAL_BYTES
+        and (review is None or bool(comment_keys))
     )
     error = ""
     status = 200
@@ -218,16 +297,30 @@ def generate(request: HttpRequest, code: UUID, pk: int) -> HttpResponse:
                 for source in snapshot.sources
                 if source.key in selected
             }
-            if any(
+            if not any(
                 approved_text.get(fragment.key, "").strip()
                 for fragment in snapshot.extraction.fragments
             ):
+                error = "Выберите хотя бы один непустой фрагмент работы."
+            elif review is not None and not any(
+                approved_text.get(key, "").strip() for key in comment_keys
+            ):
+                error = "Выберите хотя бы один непустой комментарий к оценённому критерию."
+            else:
                 generate_questions(
                     owner, defense.pk, reviewed=snapshot, approved_text=approved_text
                 )
                 return redirect("defenses:detail", code, pk)
-            error = "Выберите хотя бы один непустой фрагмент работы."
             status = 400
+    criterion_titles = {
+        source.key: source.text for source in snapshot.sources if source.kind == "criterion_title"
+    }
+    score_labels = {
+        score.key: f"{criterion_titles[score.criterion]} · баллы: {score.points}"
+        for review_source in snapshot.reviews
+        for score in review_source.scores
+        if score.key in comment_keys
+    }
     return render(
         request,
         "defenses/generate.html",
@@ -237,6 +330,7 @@ def generate(request: HttpRequest, code: UUID, pk: int) -> HttpResponse:
                 {
                     "key": source.key,
                     "label": SOURCE_LABELS.get(source.kind, "Фрагмент работы"),
+                    "score_label": score_labels.get(source.key),
                     "text": approved_text.get(source.key, source.text),
                     "selected": source.key in approved_text,
                 }
@@ -247,6 +341,7 @@ def generate(request: HttpRequest, code: UUID, pk: int) -> HttpResponse:
             else [],
             "context": digest,
             "available": available,
+            "missing_criterion_comment": review is not None and not comment_keys,
             "error": error,
         },
         status=status,
@@ -362,7 +457,11 @@ def _record(
 def change(request: HttpRequest, code: UUID, pk: int) -> HttpResponse:
     owner = cast(User, request.user)
     submission = closed_work(owner, code, lock=True)
-    defense = get_object_or_404(submission.defenses, pk=pk)
+    defense = _defense(submission, pk)
+    if not reviewer_review_active(defense):
+        return _card(
+            request, defense, error="Проверку этой рецензии продолжить нельзя.", status=409
+        )
     form = ChangeForm(request.POST)
     action = request.POST.get("action")
     if not form.is_valid() or form.cleaned_data["revision"] != defense.revision:

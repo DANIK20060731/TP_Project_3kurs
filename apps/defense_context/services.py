@@ -58,6 +58,7 @@ class ContextSnapshot:
     sources: tuple[Source, ...]
     rubric: tuple[RubricCriterion, ...]
     reviews: tuple[ReviewSource, ...]
+    review_code: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -81,7 +82,12 @@ def _owned_work(owner: User | AnonymousUser, code: UUID) -> Submission:
     return closed_work(owner, code)
 
 
-def _snapshot(work: Submission) -> ContextSnapshot:
+def _snapshot(work: Submission, review_code: UUID | None = None) -> ContextSnapshot:
+    selected_reviews = active_submitted_reviews(work)
+    if review_code is not None:
+        selected_reviews = selected_reviews.filter(public_code=review_code)
+        if not selected_reviews.exists():
+            raise Http404
     extraction = extract_submission(work.file_key)
     sources = [
         Source("assignment-title", "assignment_title", work.assignment.title),
@@ -109,18 +115,14 @@ def _snapshot(work: Submission) -> ContextSnapshot:
             levels.append((level_key, level.points))
         rubric.append(RubricCriterion(key, criterion.weight, tuple(levels)))
 
-    rows = (
-        active_submitted_reviews(work)
-        .order_by("pk", "scores__criterion_id")
-        .values_list(
-            "public_code",
-            "version",
-            "comment",
-            "scores__criterion_id",
-            "scores__level__criterion_id",
-            "scores__level__points",
-            "scores__comment",
-        )
+    rows = selected_reviews.order_by("pk", "scores__criterion_id").values_list(
+        "public_code",
+        "version",
+        "comment",
+        "scores__criterion_id",
+        "scores__level__criterion_id",
+        "scores__level__points",
+        "scores__comment",
     )
     reviews = []
     for index, ((code, version, comment), group) in enumerate(
@@ -143,12 +145,26 @@ def _snapshot(work: Submission) -> ContextSnapshot:
         reviews.append(ReviewSource(key, code, version, tuple(scores)))
 
     return ContextSnapshot(
-        work.public_code, extraction, tuple(sources), tuple(rubric), tuple(reviews)
+        work.public_code, extraction, tuple(sources), tuple(rubric), tuple(reviews), review_code
     )
 
 
-def build_context(owner: User | AnonymousUser, code: UUID) -> ContextSnapshot:
-    return _snapshot(_owned_work(owner, code))
+def build_context(
+    owner: User | AnonymousUser, code: UUID, *, review_code: UUID | None = None
+) -> ContextSnapshot:
+    return _snapshot(_owned_work(owner, code), review_code)
+
+
+def reviewer_comment_keys(snapshot: ContextSnapshot) -> set[str]:
+    scored = {
+        score.key
+        for review in snapshot.reviews
+        for score in review.scores
+        if score.points is not None
+    }
+    return {
+        source.key for source in snapshot.sources if source.key in scored and source.text.strip()
+    }
 
 
 def prepare_external_context(
@@ -166,9 +182,10 @@ def prepare_reviewed_context(
     *,
     reviewed: ContextSnapshot,
     approved_text: Mapping[str, str],
+    review_code: UUID | None = None,
 ) -> PreparedContext:
     """Собрать пакет из явно согласованных текстов неизменившегося снимка."""
-    snapshot = build_context(owner, code)
+    snapshot = build_context(owner, code, review_code=review_code)
     if snapshot != reviewed:
         raise ExternalContextError("The context changed after review.")
 
@@ -186,6 +203,7 @@ def _prepare_snapshot(snapshot: ContextSnapshot, policy: ExternalTextPolicy) -> 
     if sum(len(source.text.encode("utf-8")) for source in snapshot.sources) > MAX_EXTERNAL_BYTES:
         raise ExternalContextError("Source text exceeds the context limit.")
 
+    comment_keys = reviewer_comment_keys(snapshot) if snapshot.review_code is not None else set()
     try:
         sanitized = policy(snapshot.sources)
         keys = {source.key for source in snapshot.sources}
@@ -198,6 +216,8 @@ def _prepare_snapshot(snapshot: ContextSnapshot, policy: ExternalTextPolicy) -> 
         if sum(len(text.encode("utf-8")) for text in texts.values()) > MAX_EXTERNAL_BYTES:
             raise ValueError
         if not any(texts[fragment.key].strip() for fragment in snapshot.extraction.fragments):
+            raise ValueError
+        if snapshot.review_code is not None and not any(texts[key].strip() for key in comment_keys):
             raise ValueError
     except Exception:
         # A policy error may contain excerpts of the private source.
@@ -232,11 +252,15 @@ def _prepare_snapshot(snapshot: ContextSnapshot, policy: ExternalTextPolicy) -> 
                         "points": str(score.points) if score.points is not None else None,
                     }
                     for score in review.scores
+                    if snapshot.review_code is None
+                    or (score.key in comment_keys and texts[score.key].strip())
                 ],
             }
             for review in snapshot.reviews
         ],
     }
+    if snapshot.review_code is not None:
+        payload["kind"] = "reviewer"
     if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > MAX_EXTERNAL_BYTES:
         raise ExternalContextError("External context exceeds the payload limit.")
     return PreparedContext(snapshot, payload)

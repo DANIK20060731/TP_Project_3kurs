@@ -21,6 +21,13 @@
         Рецензия <code>{{ group.grouper.public_code }}</code>
       </h3>
       {% if group.grouper.comment %}<p>{{ group.grouper.comment|linebreaksbr }}</p>{% endif %}
+      {% if assignment.phase.value == "closed" %}
+        <form method="post"
+              action="{% url 'defenses:reviewer_create' group.grouper.assignment.submission.public_code group.grouper.public_code %}">
+          {% csrf_token %}
+          <button type="submit" class="btn-secondary">Открыть карточку рецензента</button>
+        </form>
+      {% endif %}
       <ul>
         {% for flag in group.list %}
           <li>

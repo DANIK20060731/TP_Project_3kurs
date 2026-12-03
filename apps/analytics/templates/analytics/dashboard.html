@@ -85,13 +85,18 @@
           {% endif %}
         </p>
         {% if defenses %}
-          <ul aria-label="Мини-защиты авторов">
-            {% for defense in defenses %}
-              <li>
-                <a href="{% url 'defenses:detail' work.code defense.pk %}">{{ defense.student.username }} · {{ defense.get_status_display }}</a>
-              </li>
-            {% endfor %}
-          </ul>
+          {% regroup defenses by is_reviewer as defense_groups %}
+          {% for group in defense_groups %}
+            <h4>Мини-защиты {% if group.grouper %}рецензентов{% else %}авторов{% endif %}</h4>
+            <ul aria-label="Мини-защиты {% if group.grouper %}рецензентов{% else %}авторов{% endif %}">
+              {% for defense in group.list %}
+                <li>
+                  <a href="{% url 'defenses:detail' work.code defense.pk %}">{{ defense.student.username }} · {{ defense.get_status_display }}</a>
+                  {% if defense.review.invalidated_at %}· Рецензия аннулирована{% endif %}
+                </li>
+              {% endfor %}
+            </ul>
+          {% endfor %}
         {% endif %}
         {% for review in work.reviews %}
           <details {% if work.conflict %}open{% endif %}>

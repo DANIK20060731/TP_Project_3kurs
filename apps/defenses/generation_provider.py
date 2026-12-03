@@ -9,7 +9,11 @@ from typing import IO, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from apps.defenses.generation_contract import SYSTEM_INSTRUCTION, GenerationError
+from apps.defenses.generation_contract import (
+    REVIEWER_SYSTEM_INSTRUCTION,
+    SYSTEM_INSTRUCTION,
+    GenerationError,
+)
 
 _ENDPOINT = "https://api.deepseek.com/chat/completions"
 _TIMEOUT_SECONDS = 20
@@ -50,10 +54,13 @@ class DeepSeekProvider:
         if not self._enabled or not self._key or not self.model:
             raise GenerationError("not_configured")
 
+        instruction = (
+            REVIEWER_SYSTEM_INSTRUCTION if context.get("kind") == "reviewer" else SYSTEM_INSTRUCTION
+        )
         body = {
             "model": self.model,
             "messages": [
-                {"role": "system", "content": SYSTEM_INSTRUCTION},
+                {"role": "system", "content": instruction},
                 {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
             ],
             "stream": False,

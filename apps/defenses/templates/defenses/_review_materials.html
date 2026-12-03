@@ -1,0 +1,9 @@
+{% if summary.percent is not None %}<p>Оценка — {{ summary.percent|floatformat:"-2" }}%</p>{% endif %}
+{% if summary.comment %}<p>{{ summary.comment|linebreaksbr }}</p>{% endif %}
+{% if summary.criteria %}
+  <ul>
+    {% for criterion in summary.criteria %}
+      <li>{{ criterion.title }} · {{ criterion.points }} — {{ criterion.level_description }}{% if criterion.comment %}. {{ criterion.comment }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+{% endif %}

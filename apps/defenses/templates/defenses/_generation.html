@@ -14,12 +14,13 @@
       {% elif attempt.status == "running" %}
         <p role="status">Генерация выполняется. <a href="{% url 'defenses:detail' defense.submission.public_code defense.pk %}">Проверить статус</a></p>
       {% endif %}
-      {% for proposal, form in proposals %}
+      {% for proposal, form, review_comment in proposals %}
         <article class="card" aria-labelledby="proposal-{{ proposal.pk }}">
           <h3 id="proposal-{{ proposal.pk }}">{{ proposal.question }}</h3>
           <blockquote>
             {{ proposal.quote|linebreaksbr }}
           </blockquote>
+          {% if review_comment %}<p>Замечание к критерию: {{ review_comment|linebreaksbr }}</p>{% endif %}
           <p>Цель: {{ proposal.purpose }}</p>
           <p>Ориентиры ответа</p>
           <ul>
