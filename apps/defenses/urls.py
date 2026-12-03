@@ -8,6 +8,11 @@ urlpatterns = [
     path("submissions/<uuid:code>/defenses/", views.work, name="work"),
     path("submissions/<uuid:code>/defenses/download/", views.download, name="download"),
     path("submissions/<uuid:code>/defenses/create/", views.create, name="create"),
+    path(
+        "submissions/<uuid:code>/defenses/reviewers/<uuid:review_code>/",
+        views.reviewer_create,
+        name="reviewer_create",
+    ),
     path("submissions/<uuid:code>/defenses/<int:pk>/", views.detail, name="detail"),
     path("submissions/<uuid:code>/defenses/<int:pk>/generate/", views.generate, name="generate"),
     path("submissions/<uuid:code>/defenses/<int:pk>/change/", views.change, name="change"),

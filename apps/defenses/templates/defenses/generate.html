@@ -12,7 +12,7 @@
       <input type="hidden" name="context" value="{{ context }}">
       {% for source in sources %}
         <fieldset class="card">
-          <legend>{{ source.label }} · {{ source.key }}</legend>
+          <legend>{{ source.label }} · {{ source.score_label|default:source.key }}</legend>
           <label>
             <input type="checkbox"
                    name="source"
@@ -30,6 +30,8 @@
       <p role="status" data-generation-progress></p>
     </form>
     <script src="{% static 'js/defense-generation.js' %}" defer></script>
+  {% elif missing_criterion_comment %}
+    <p>Для генерации нужен комментарий к оценённому критерию. Вопросы можно добавить вручную в карточке защиты.</p>
   {% else %}
     <p>Текст работы недоступен для генерации. Вопросы можно добавить вручную в карточке защиты.</p>
   {% endif %}

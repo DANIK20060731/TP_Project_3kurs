@@ -22,12 +22,14 @@ from apps.reviews.locks import lock_assignment
 
 from .generation_contract import (
     INSTRUCTION_VERSION,
+    REVIEWER_INSTRUCTION_VERSION,
     GenerationError,
     QuestionDraft,
     validate_proposals,
 )
 from .generation_provider import QuestionProvider, configured_provider
 from .models import Defense, GenerationAttempt, QuestionProposal
+from .services import reviewer_review_active
 
 RUNNING_MAX_AGE = timedelta(minutes=2)
 ErrorCode = GenerationAttempt.ErrorCode
@@ -62,7 +64,7 @@ def _lock_defense(owner: User, defense_pk: int) -> tuple[Defense, Assignment]:
     if assignment is None:
         raise Http404
     defense = get_object_or_404(
-        Defense.objects.select_related("submission"),
+        Defense.objects.select_related("submission", "review"),
         pk=defense_pk,
         submission__assignment=assignment,
     )
@@ -101,7 +103,11 @@ def _begin_attempt(
 ) -> tuple[GenerationAttempt, PreparedContext | None]:
     defense, assignment = _lock_defense(owner, defense_pk)
     now = timezone.now()
-    if assignment.review_deadline > now or defense.status != Defense.Status.PREPARATION:
+    if (
+        assignment.review_deadline > now
+        or defense.status != Defense.Status.PREPARATION
+        or not reviewer_review_active(defense)
+    ):
         raise Http404
 
     running = defense.generation_attempts.filter(status=GenerationAttempt.Status.RUNNING).first()
@@ -110,9 +116,14 @@ def _begin_attempt(
             return running, None
         _complete_attempt(running, ErrorCode.INTERRUPTED)
 
+    review = defense.review
     try:
         context = prepare_reviewed_context(
-            owner, defense.submission.public_code, reviewed=reviewed, approved_text=approved_text
+            owner,
+            defense.submission.public_code,
+            reviewed=reviewed,
+            approved_text=approved_text,
+            review_code=review.public_code if review is not None else None,
         )
     except ExternalContextError:
         context = None
@@ -126,7 +137,9 @@ def _begin_attempt(
         snapshot=_saved_snapshot(context) if context else {},
         provider=provider.name,
         model=provider.model,
-        instruction_version=INSTRUCTION_VERSION,
+        instruction_version=REVIEWER_INSTRUCTION_VERSION
+        if defense.review_id
+        else INSTRUCTION_VERSION,
     )
     return attempt, context
 
@@ -144,7 +157,11 @@ def _finish_attempt(
     if attempt.status != GenerationAttempt.Status.RUNNING:
         return attempt
 
-    if assignment.review_deadline > timezone.now() or defense.status != Defense.Status.PREPARATION:
+    if (
+        assignment.review_deadline > timezone.now()
+        or defense.status != Defense.Status.PREPARATION
+        or not reviewer_review_active(defense)
+    ):
         error_code = ErrorCode.DEFENSE_UNAVAILABLE
     if not error_code:
         QuestionProposal.objects.bulk_create(
@@ -153,6 +170,7 @@ def _finish_attempt(
                     attempt=attempt,
                     question=proposal.question,
                     source_key=proposal.source_key,
+                    review_score_key=proposal.review_score_key,
                     quote=proposal.quote,
                     purpose=proposal.purpose,
                     answer_guide=list(proposal.answer_guide),

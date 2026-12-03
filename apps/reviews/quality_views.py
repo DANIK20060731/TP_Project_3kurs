@@ -78,7 +78,7 @@ def quality(request: HttpRequest, assignment_pk: int) -> HttpResponse:
         QualityFlag.objects.filter(
             review__in=scoped.filter(submitted_at__isnull=False, invalidated_at__isnull=True)
         )
-        .select_related("review")
+        .select_related("review__assignment__submission")
         .order_by("review__public_code", "dismissed_at", "detector")
     )
     invalidated = scoped.filter(invalidated_at__isnull=False).order_by("public_code")

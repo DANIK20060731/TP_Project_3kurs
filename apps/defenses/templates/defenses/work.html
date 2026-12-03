@@ -5,15 +5,26 @@
   <h1>Мини-защита работы</h1>
   <p>{{ work.assignment.title }} · <code>{{ work.public_code }}</code></p>
   <p><a href="{% url 'defenses:download' work.public_code %}">Скачать работу</a></p>
-  {% if defenses %}
+  {% if author_defenses %}
     <h2>Карточки авторов</h2>
     <ul>
-      {% for defense in defenses %}
+      {% for defense in author_defenses %}
         <li><a href="{% url 'defenses:detail' work.public_code defense.pk %}">{{ defense.student.username }} · {{ defense.get_status_display }}</a></li>
       {% endfor %}
     </ul>
   {% endif %}
-  {% if feedback.reviews or form.errors %}
+  {% if reviewer_defenses %}
+    <h2>Карточки рецензентов</h2>
+    <ul>
+      {% for defense in reviewer_defenses %}
+        <li>
+          <a href="{% url 'defenses:detail' work.public_code defense.pk %}">{{ defense.student.username }} · {{ defense.get_status_display }}</a>
+          {% if defense.review.invalidated_at %}· Рецензия аннулирована{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  {% if reviews or form.errors %}
     <form method="post" action="{% url 'defenses:create' work.public_code %}" class="form-narrow">
       {% csrf_token %}
       {% include "_form_fields.html" %}
@@ -21,16 +32,15 @@
     </form>
   {% endif %}
   <h2>Отправленные рецензии</h2>
-  {% for review in feedback.reviews %}
+  {% for review, summary in reviews %}
     <article class="card">
-      <h3>Рецензия {{ forloop.counter }}</h3>
-      {% if review.percent is not None %}<p>Оценка — {{ review.percent|floatformat:"-2" }}%</p>{% endif %}
-      <p>{{ review.comment|linebreaksbr }}</p>
-      <ul>
-        {% for criterion in review.criteria %}
-          <li>{{ criterion.title }} · {{ criterion.points }} — {{ criterion.level_description }}{% if criterion.comment %}. {{ criterion.comment }}{% endif %}</li>
-        {% endfor %}
-      </ul>
+      <h3>Рецензия <code>{{ review.public_code }}</code></h3>
+      <p>Рецензент — {{ review.assignment.reviewer.username }}</p>
+      {% include "defenses/_review_materials.html" %}
+      <form method="post" action="{% url 'defenses:reviewer_create' work.public_code review.public_code %}">
+        {% csrf_token %}
+        <button class="btn-secondary" type="submit">Открыть карточку рецензента</button>
+      </form>
     </article>
   {% empty %}
     <p>Действующих отправленных рецензий пока нет.</p>

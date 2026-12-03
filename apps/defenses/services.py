@@ -1,16 +1,19 @@
 """Объектный доступ и переходы ручной защиты."""
 
 from collections import defaultdict
+from collections.abc import Iterable
 from uuid import UUID
 
-from django.db.models import QuerySet
+from django.db.models import F, QuerySet
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.assignments.models import Assignment
+from apps.reviews.feedback_services import AnonymousReview, feedback_rubric, summarize_review
 from apps.reviews.locks import lock_assignment
+from apps.reviews.models import Review
 from apps.submissions.models import Submission
 
 from .models import Defense
@@ -39,6 +42,44 @@ def authors(work: Submission) -> QuerySet[User]:
     ).order_by("username")
 
 
+def reviewer_link_valid(defense: Defense) -> bool:
+    review = defense.review
+    if review is None:
+        return True
+    link = review.assignment
+    return (
+        review.submitted_at is not None
+        and link.submission_id == defense.submission_id
+        and link.run.assignment_id == defense.submission.assignment_id
+        and link.reviewer_id == defense.student_id
+    )
+
+
+def reviewer_review_active(defense: Defense) -> bool:
+    review = defense.review
+    return review is None or (review.invalidated_at is None and reviewer_link_valid(defense))
+
+
+def review_summaries(
+    work: Submission, reviews: Iterable[Review]
+) -> list[tuple[Review, AnonymousReview]]:
+    rubric = feedback_rubric(work.assignment_id)
+    return [
+        (
+            review,
+            summarize_review(
+                review.comment,
+                {
+                    score.criterion_id: (score.level_id, score.comment)
+                    for score in review.scores.all()
+                },
+                rubric,
+            ),
+        )
+        for review in reviews
+    ]
+
+
 def dashboard_defenses(owner: User, assignment: Assignment) -> dict[UUID, list[Defense]]:
     grouped: dict[UUID, list[Defense]] = defaultdict(list)
     if not owner.is_teacher:
@@ -49,11 +90,12 @@ def dashboard_defenses(owner: User, assignment: Assignment) -> dict[UUID, list[D
             submission__assignment__course__owner=owner,
             submission__assignment__review_deadline__lte=timezone.now(),
         )
-        .select_related("student", "submission")
-        .order_by("student__username", "pk")
+        .select_related("student", "submission", "review__assignment__run")
+        .order_by(F("review_id").asc(nulls_first=True), "student__username", "pk")
     )
     for defense in defenses:
-        grouped[defense.submission.public_code].append(defense)
+        if reviewer_link_valid(defense):
+            grouped[defense.submission.public_code].append(defense)
     return grouped
 
 

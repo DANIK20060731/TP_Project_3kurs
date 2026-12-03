@@ -6,6 +6,7 @@ from django.conf import settings
 from django.db import models
 from django.db.models import Q
 
+from apps.reviews.models import Review
 from apps.submissions.models import Submission
 
 
@@ -17,6 +18,9 @@ class Defense(models.Model):
 
     submission = models.ForeignKey(Submission, on_delete=models.CASCADE, related_name="defenses")
     student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    review = models.OneToOneField(
+        Review, on_delete=models.CASCADE, related_name="defense", null=True, blank=True
+    )
     status = models.CharField(max_length=12, choices=Status, default=Status.PREPARATION)
     revision = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -35,12 +39,18 @@ class Defense(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["submission", "student"], name="defenses_unique_author_per_work"
-            )
+                fields=["submission", "student"],
+                condition=Q(review__isnull=True),
+                name="defenses_unique_author_per_work",
+            ),
         ]
 
     def __str__(self) -> str:
         return f"Мини-защита №{self.pk}"
+
+    @property
+    def is_reviewer(self) -> bool:
+        return self.review_id is not None
 
 
 class DefenseQuestion(models.Model):
@@ -136,6 +146,7 @@ class QuestionProposal(models.Model):
     )
     question = models.TextField()
     source_key = models.TextField()
+    review_score_key = models.CharField(max_length=150, blank=True)
     quote = models.TextField()
     purpose = models.TextField()
     answer_guide = models.JSONField()

@@ -1,16 +1,24 @@
 {% extends "base.html" %}
-{% block title %}Мини-защита автора{% endblock %}
+{% block title %}Мини-защита {% if defense.is_reviewer %}рецензента{% else %}автора{% endif %}{% endblock %}
 {% block content %}
   <p><a href="{% url 'defenses:work' defense.submission.public_code %}">Работа и рецензии</a></p>
   <p><a href="{% url 'analytics:dashboard' defense.submission.assignment_id %}">Дашборд задания</a></p>
-  <h1>Мини-защита автора</h1>
+  <h1>Мини-защита {% if defense.is_reviewer %}рецензента{% else %}автора{% endif %}</h1>
   <p>{{ defense.student.username }} · {{ defense.get_status_display }}</p>
   <p>Создал: {{ defense.created_by.username|default:"—" }} · {{ defense.created_at }}</p>
   {% if defense.started_at %}<p>Начал: {{ defense.started_by.username|default:"—" }} · {{ defense.started_at }}</p>{% endif %}
   {% if defense.completed_at %}<p>Завершил: {{ defense.completed_by.username|default:"—" }} · {{ defense.completed_at }}</p>{% endif %}
   {% if error %}<p class="alert alert-error" role="alert">{{ error }}</p>{% endif %}
+  {% if defense.is_reviewer %}
+    <section class="card">
+      <h2>Рецензия <code>{{ defense.review.public_code }}</code></h2>
+      {% include "defenses/_review_materials.html" with summary=review_summary %}
+      <p><a href="{% url 'defenses:download' defense.submission.public_code %}">Скачать работу</a></p>
+      {% if read_only %}<p>Рецензия аннулирована. Карточка доступна только для просмотра.</p>{% endif %}
+    </section>
+  {% endif %}
   {% url 'defenses:change' defense.submission.public_code defense.pk as change_url %}
-  {% if defense.status == "preparation" %}
+  {% if defense.status == "preparation" and not read_only %}
     {% for question, form in rows %}
       <form method="post" action="{{ change_url }}" class="card">
         {% include "defenses/_revision.html" %}
@@ -41,7 +49,7 @@
         <button type="submit" name="action" value="start" class="btn-primary">Начать защиту</button>
       </form>
     {% endif %}
-  {% elif defense.status == "in_progress" %}
+  {% elif defense.status == "in_progress" and not read_only %}
     <form method="post" action="{{ change_url }}">
       {% include "defenses/_revision.html" %}
       {% for question, form in rows %}
