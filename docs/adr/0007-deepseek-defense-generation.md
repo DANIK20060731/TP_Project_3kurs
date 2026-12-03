@@ -47,6 +47,8 @@ PLUSVIBE_API_KEY=ключ_из_кабинета_PlusVibeAPI
 PLUSVIBE_MODEL=deepseek-v4.1-flash
 ```
 
-Запустите приложение через `uv run --env-file .env python manage.py runserver`.
+Запустите приложение через `make run`. Команда загружает локальный `.env`
+для миграций и сервера. При прямом запуске используйте
+`uv run --env-file .env python manage.py runserver`.
 При `PLUSVIBE_ENABLED=1` запросы направляются в PlusVibeAPI. Для первого
 запуска используйте синтетический набор `seed_demo --mini-defense`.
