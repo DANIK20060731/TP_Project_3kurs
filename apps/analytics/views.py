@@ -12,6 +12,7 @@ from apps.accounts.models import User
 from apps.accounts.permissions import teacher_required
 from apps.assignments.models import Assignment
 from apps.assignments.services import get_owned_assignment
+from apps.defenses.services import dashboard_defenses
 
 from .services import dashboard
 
@@ -28,10 +29,16 @@ def _assignment(request: HttpRequest, assignment_pk: int) -> Assignment:
 @never_cache
 def analytics(request: HttpRequest, assignment_pk: int) -> HttpResponse:
     assignment = _assignment(request, assignment_pk)
+    report = dashboard(assignment)
+    defenses = dashboard_defenses(cast(User, request.user), assignment)
     return render(
         request,
         "analytics/dashboard.html",
-        {"assignment": assignment, "dashboard": dashboard(assignment)},
+        {
+            "assignment": assignment,
+            "dashboard": report,
+            "work_rows": [(work, defenses.get(work.code, [])) for work in report.works],
+        },
     )
 
 

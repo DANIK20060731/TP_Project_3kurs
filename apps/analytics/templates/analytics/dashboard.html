@@ -66,7 +66,7 @@
   </section>
   <section aria-labelledby="works">
     <h2 id="works">Работы и рецензии</h2>
-    {% for work in dashboard.works %}
+    {% for work, defenses in work_rows %}
       <article class="card">
         <h3>{{ work.authors|join:", " }}</h3>
         <p>
@@ -84,6 +84,15 @@
             <a href="{% url 'reviews:grade' assignment.pk work.code %}">Изменить итог</a>
           {% endif %}
         </p>
+        {% if defenses %}
+          <ul aria-label="Мини-защиты авторов">
+            {% for defense in defenses %}
+              <li>
+                <a href="{% url 'defenses:detail' work.code defense.pk %}">{{ defense.student.username }} · {{ defense.get_status_display }}</a>
+              </li>
+            {% endfor %}
+          </ul>
+        {% endif %}
         {% for review in work.reviews %}
           <details {% if work.conflict %}open{% endif %}>
             <summary>

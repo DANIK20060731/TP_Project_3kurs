@@ -1,0 +1,42 @@
+<section aria-labelledby="generation">
+  <h2 id="generation">Генерация вопросов</h2>
+  <p>
+    <a class="btn-secondary"
+       href="{% url 'defenses:generate' defense.submission.public_code defense.pk %}">
+      {% if attempts %}Подготовить повторную генерацию{% else %}Подготовить материалы для генерации{% endif %}
+    </a>
+  </p>
+  {% for attempt, proposals, has_error in attempts %}
+    <details {% if forloop.first or has_error %}open{% endif %}>
+      <summary>{{ attempt.created_at }} · {{ attempt.get_status_display }}</summary>
+      {% if attempt.error_code %}
+        <p class="alert alert-error" role="alert">{{ attempt.get_error_code_display }}</p>
+      {% elif attempt.status == "running" %}
+        <p role="status">Генерация выполняется. <a href="{% url 'defenses:detail' defense.submission.public_code defense.pk %}">Проверить статус</a></p>
+      {% endif %}
+      {% for proposal, form in proposals %}
+        <article class="card" aria-labelledby="proposal-{{ proposal.pk }}">
+          <h3 id="proposal-{{ proposal.pk }}">{{ proposal.question }}</h3>
+          <blockquote>
+            {{ proposal.quote|linebreaksbr }}
+          </blockquote>
+          <p>Цель: {{ proposal.purpose }}</p>
+          <p>Ориентиры ответа</p>
+          <ul>
+            {% for point in proposal.answer_guide %}<li>{{ point }}</li>{% endfor %}
+          </ul>
+          {% if form %}
+            <form method="post" action="{{ change_url }}">
+              {% include "defenses/_revision.html" %}
+              <input type="hidden" name="proposal" value="{{ proposal.pk }}">
+              {% include "_form_fields.html" %}
+              <button type="submit" name="action" value="approve" class="btn-secondary">Утвердить вопрос</button>
+            </form>
+          {% else %}
+            <p>Вопрос утверждён</p>
+          {% endif %}
+        </article>
+      {% endfor %}
+    </details>
+  {% endfor %}
+</section>
