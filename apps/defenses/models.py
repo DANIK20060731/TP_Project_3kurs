@@ -23,6 +23,9 @@ class Defense(models.Model):
     )
     status = models.CharField(max_length=12, choices=Status, default=Status.PREPARATION)
     revision = models.PositiveIntegerField(default=0)
+    visible_question = models.ForeignKey(
+        "DefenseQuestion", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+"

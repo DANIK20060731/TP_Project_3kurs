@@ -1,0 +1,18 @@
+<section class="card"
+         aria-live="polite"
+         {% if not completed and not unavailable %}
+           hx-get="{{ screen_url }}?version={{ version|stringformat:'d' }}"
+           hx-trigger="every 3s"
+           hx-swap="outerHTML"
+         {% endif %}>
+  {% if unavailable %}
+    <p>Рецензия аннулирована. Мини-защита недоступна.</p>
+  {% elif completed %}
+    <p>Мини-защита завершена.</p>
+  {% elif question %}
+    <h2>Вопрос преподавателя</h2>
+    <p>{{ question|linebreaksbr }}</p>
+  {% else %}
+    <p>Ожидаем вопрос преподавателя.</p>
+  {% endif %}
+</section>
