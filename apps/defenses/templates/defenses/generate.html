@@ -6,7 +6,7 @@
   <h1>Материалы для генерации</h1>
   {% if error %}<p class="alert alert-error" role="alert">{{ error }}</p>{% endif %}
   {% if available %}
-    <p>Выберите фрагменты для отправки в DeepSeek. Перед отправкой удалите персональные данные и закрытые сведения из выбранных текстов.</p>
+    <p>Выберите фрагменты для отправки в {{ generation_provider }}. Перед отправкой удалите персональные данные и закрытые сведения из выбранных текстов.</p>
     <form method="post" data-defense-generation>
       {% csrf_token %}
       <input type="hidden" name="context" value="{{ context }}">

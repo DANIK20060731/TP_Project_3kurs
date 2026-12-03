@@ -25,10 +25,44 @@ def stub_http(monkeypatch, *, response=None, error=None):
 
 @pytest.fixture
 def provider(monkeypatch):
+    monkeypatch.delenv("PLUSVIBE_ENABLED", raising=False)
     monkeypatch.setenv("DEEPSEEK_ENABLED", "1")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek-flash")
     return generation_provider.configured_provider()
+
+
+def test_plusvibe_sends_its_key_and_json_options_to_its_own_endpoint(provider, monkeypatch):
+    monkeypatch.setenv("PLUSVIBE_ENABLED", "1")
+    monkeypatch.setenv("PLUSVIBE_API_KEY", "sk-pv-test")
+    monkeypatch.delenv("PLUSVIBE_MODEL", raising=False)
+    answer = {"questions": []}
+    choice = {"finish_reason": "stop", "message": {"content": json.dumps(answer)}}
+    requests = stub_http(monkeypatch, response=BytesIO(json.dumps({"choices": [choice]}).encode()))
+    plusvibe = generation_provider.configured_provider()
+
+    assert plusvibe.name == "plusvibe"
+    assert plusvibe.generate({"kind": "reviewer"}) == answer
+
+    ((request, timeout),) = requests
+    assert request.full_url == "https://plusvibeapi.ru/v1/chat/completions"
+    assert request.get_header("Authorization") == "Bearer sk-pv-test"
+    assert timeout == 40
+    body = json.loads(request.data)
+    assert body["model"] == "deepseek-v4.1-flash"
+    assert body["response_format"] == {"type": "json_object"}
+    assert body["reasoning_effort"] == "none"
+    assert "thinking" not in body
+    assert body["messages"][0]["content"] == generation_provider.REVIEWER_SYSTEM_INSTRUCTION
+
+
+def test_plusvibe_key_cannot_be_sent_to_direct_deepseek(provider, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-pv-test")
+    requests = stub_http(monkeypatch)
+
+    with pytest.raises(GenerationError, match="^not_configured$"):
+        generation_provider.configured_provider().generate({})
+    assert requests == []
 
 
 def test_deepseek_sends_reviewed_data_in_separate_message(provider, monkeypatch):
