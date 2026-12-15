@@ -11,3 +11,13 @@ window.addEventListener("pageshow", () => {
     generationButton.disabled = false;
     generationProgress.textContent = "";
 });
+
+for (const group of generationForm.querySelectorAll(".source-group")) {
+    const count = group.querySelector("[data-selected-count]");
+    const updateCount = () => {
+        count.textContent = group.querySelectorAll('input[name="source"]:checked').length;
+    };
+    group.addEventListener("change", updateCount);
+    window.addEventListener("pageshow", updateCount);
+    updateCount();
+}

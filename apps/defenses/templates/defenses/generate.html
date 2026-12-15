@@ -10,21 +10,30 @@
     <form method="post" data-defense-generation>
       {% csrf_token %}
       <input type="hidden" name="context" value="{{ context }}">
-      {% for source in sources %}
-        <fieldset class="card">
-          <legend>{{ source.label }} · {{ source.score_label|default:source.key }}</legend>
-          <label>
-            <input type="checkbox"
-                   name="source"
-                   value="{{ source.key }}"
-                   {% if source.selected %}checked{% endif %}>
-            Отправить этот текст
-          </label>
-          <div class="field">
-            <label for="text-{{ source.key }}">Текст фрагмента</label>
-            <textarea name="text-{{ source.key }}" id="text-{{ source.key }}" rows="4">{{ source.text }}</textarea>
-          </div>
-        </fieldset>
+      {% for group in source_groups %}
+        <details class="source-group" {% if group.required or group.selected %}open{% endif %}>
+          <summary>
+            {{ group.title }}
+            {% if group.required %}<span>· минимум 1</span>{% endif %}
+            <span class="source-count">Выбрано <span data-selected-count>{{ group.selected }}</span> из {{ group.items|length }}</span>
+          </summary>
+          {% for source in group.items %}
+            <fieldset class="source-item">
+              <legend>{{ source.label }} · {{ source.score_label|default:source.key }}</legend>
+              <label>
+                <input type="checkbox"
+                       name="source"
+                       value="{{ source.key }}"
+                       {% if source.selected %}checked{% endif %}>
+                Отправить этот текст
+              </label>
+              <div class="field">
+                <label for="text-{{ source.key }}">Текст фрагмента</label>
+                <textarea name="text-{{ source.key }}" id="text-{{ source.key }}" rows="2">{{ source.text }}</textarea>
+              </div>
+            </fieldset>
+          {% endfor %}
+        </details>
       {% endfor %}
       <button type="submit" class="btn-primary">Запустить генерацию</button>
       <p role="status" data-generation-progress></p>

@@ -117,7 +117,8 @@ def test_reviewer_generation_uses_only_bound_review(client, feedback_case, monke
         assert draft.comment not in html
         (score_key,) = [
             source["key"]
-            for source in preview.context["sources"]
+            for group in preview.context["source_groups"]
+            for source in group["items"]
             if source["text"] == "Замечание к точности 1"
         ]
         for number, proposal in enumerate(response["questions"], 1):

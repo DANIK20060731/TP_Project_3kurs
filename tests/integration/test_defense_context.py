@@ -99,6 +99,7 @@ def docx_with_text():
         ("docx", docx_with_text(), "DOCX source"),
         ("txt", "\ufeff\r\nTXT source\r\n".encode(), "TXT source"),
     ],
+    ids=["pdf", "docx", "txt"],
 )
 def test_extract_coordinates_and_leave_bytes_unchanged(kind, value, expected):
     key = save(f"work.{kind}", value)

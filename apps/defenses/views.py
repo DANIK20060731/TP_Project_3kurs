@@ -402,12 +402,28 @@ def generate(request: HttpRequest, code: UUID, pk: int) -> HttpResponse:
         for score in review_source.scores
         if score.key in comment_keys
     }
-    return render(
-        request,
-        "defenses/generate.html",
-        {
-            "defense": defense,
-            "sources": [
+    groups: dict[str, list[dict[str, object]]] = {
+        "Текст работы": [],
+        "Комментарии к критериям": [],
+        "Задание": [],
+        "Рубрика": [],
+        "Рецензии": [],
+    }
+    if available:
+        for source in snapshot.sources:
+            if not source.text.strip():
+                continue
+            if source.key in comment_keys:
+                group = "Комментарии к критериям"
+            elif source.kind in {"assignment_title", "assignment_description"}:
+                group = "Задание"
+            elif source.kind in {"criterion_title", "criterion_description", "level_description"}:
+                group = "Рубрика"
+            elif source.kind in {"review_comment", "criterion_comment"}:
+                group = "Рецензии"
+            else:
+                group = "Текст работы"
+            groups[group].append(
                 {
                     "key": source.key,
                     "label": SOURCE_LABELS.get(source.kind, "Фрагмент работы"),
@@ -415,11 +431,22 @@ def generate(request: HttpRequest, code: UUID, pk: int) -> HttpResponse:
                     "text": approved_text.get(source.key, source.text),
                     "selected": source.key in approved_text,
                 }
-                for source in snapshot.sources
-                if source.text.strip()
-            ]
-            if available
-            else [],
+            )
+    return render(
+        request,
+        "defenses/generate.html",
+        {
+            "defense": defense,
+            "source_groups": [
+                {
+                    "title": title,
+                    "items": items,
+                    "required": title in {"Текст работы", "Комментарии к критериям"},
+                    "selected": sum(bool(item["selected"]) for item in items),
+                }
+                for title, items in groups.items()
+                if items
+            ],
             "context": digest,
             "available": available,
             "generation_provider": {
