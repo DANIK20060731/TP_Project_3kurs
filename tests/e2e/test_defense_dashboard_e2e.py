@@ -139,3 +139,20 @@ def test_error_and_retry_keep_prepared_questions(page, browser_defense, monkeypa
         "error",
         "ready",
     ]
+
+
+def test_optional_rubric_keeps_selection_when_collapsed(page, browser_defense):
+    page.set_viewport_size({"width": 375, "height": 812})
+    select_text(page)
+    rubric = page.locator("details").filter(has=page.locator("summary", has_text="Рубрика"))
+    summary = rubric.locator("summary")
+    checkbox = rubric.get_by_label("Отправить этот текст").first
+    expect(checkbox).to_be_hidden()
+    summary.click()
+    checkbox.check()
+    summary.click()
+    expect(summary).to_contain_text("Выбрано 1 из")
+    expect(checkbox).to_be_hidden()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    summary.click()
+    expect(checkbox).to_be_checked()
